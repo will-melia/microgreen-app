@@ -54,8 +54,39 @@ export function noStore(_req, res, next) {
   next()
 }
 
+// What a refused value means, in words that say what to do about it. Keyed by constraint (or unique index) name.
+const RULES = {
+  orders_check: 'The delivery date cannot be before the order date.',
+  order_lines_check: 'You cannot return more than was delivered.',
+  order_lines_order_product_key: 'The same product is on this order twice. Use one line and change its quantity.',
+  order_lines_order_id_crop_id_key: 'The same crop is on this order twice. Use one line and change its quantity.',
+  customers_user_id_name_key: 'You already have a customer with that name.',
+  products_user_id_name_key: 'You already have a product with that name.',
+  cost_items_user_id_name_key: 'You already have a cost item with that name.',
+  customer_rota_product_key: 'That customer already has a standing order for this product on that day. Change the quantity on the existing one.',
+  customer_rota_check: 'The end date cannot be before the start date.',
+  customer_rota_crop_or_product: 'Choose a product for this standing order.',
+  product_prices_key: 'There is already a price for this product starting on that day. Edit that one instead.',
+  product_prices_check: 'The end date cannot be before the start date.',
+  prices_check: 'The end date cannot be before the start date.',
+  recipe_lines_dates_check: 'The end date cannot be before the start date.',
+  recipe_lines_needs_amount: 'Enter an amount per tray, or tick “Seed from planting guide”.',
+  recipe_lines_not_both: 'Either enter an amount or tick “Seed from planting guide”, not both.',
+  equipment_resale_below_price: 'The resale value cannot be more than the price.',
+  equipment_needs_years: 'Enter how many years it will last.',
+  equipment_needs_uses: 'Enter how many uses it will last.',
+  overheads_dates_check: 'The end date cannot be before the start date.',
+  overheads_needs_amount: 'Enter the amount and how often you pay it.',
+  overheads_needs_estimate: 'Enter the watts, hours per day and price per kWh.',
+  experiments_check: 'The end date cannot be before the start date.',
+  mix_components_check: 'A mix cannot contain itself.',
+  pack_weights_user_id_crop_id_unit_key: 'That crop already has a pack weight for this unit. Edit that one instead.',
+  seed_batches_product_url_check: 'The product link must start with http:// or https://.',
+}
+
 /** Turns a Postgres constraint error into a message the user can act on, or null if it isn't one. */
 function dbProblem(err) {
+  if (err.constraint && RULES[err.constraint]) return [err.code === '23505' ? 409 : 400, RULES[err.constraint]]
   switch (err.code) {
     case '23505': return [409, 'That already exists.']
     case '23503': return /still referenced/.test(err.detail || '')

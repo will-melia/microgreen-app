@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { scoped } from './auth/middleware.js'
 import { HttpError } from './auth/validate.js'
-import { body, days, num, text } from './input.js'
+import { body, days, int, num, text } from './input.js'
 
 // Per-user settings: currency, timezone, the alternate-week rota anchor, working days and tray size.
 export const router = Router()
@@ -11,13 +11,15 @@ export const DEFAULT_SETTINGS = {
   currency: 'GBP', timezone: 'Europe/London', rota_week1_start: null,
   planting_days: [], harvest_days: [], delivery_days: [],
   tray_name: null, tray_length_cm: null, tray_width_cm: null, default_unit: 'punnet',
+  invoice_prefix: 'INV-', invoice_next_no: 1, payment_details: null,
 }
 
 /** This user's settings, or the defaults (saved: false) until they save some. */
 export async function loadSettings(db, userId) {
   const { rows: [s] } = await db.query(
     `select currency, timezone, rota_week1_start::text as rota_week1_start, planting_days, harvest_days, delivery_days,
-            tray_name, tray_length_cm::float8 as tray_length_cm, tray_width_cm::float8 as tray_width_cm, default_unit
+            tray_name, tray_length_cm::float8 as tray_length_cm, tray_width_cm::float8 as tray_width_cm, default_unit,
+            invoice_prefix, invoice_next_no, payment_details
        from user_settings where user_id = $1`, [userId])
   return s ? { ...s, saved: true } : { ...DEFAULT_SETTINGS, saved: false }
 }
@@ -48,6 +50,9 @@ const PARSERS = {
   tray_name: (v) => text(v, 'Tray name', 60),
   tray_length_cm: (v) => num(v, 'Tray length (cm)', { min: 0, max: 1000, exclusiveMin: true }),
   tray_width_cm: (v) => num(v, 'Tray width (cm)', { min: 0, max: 1000, exclusiveMin: true }),
+  invoice_prefix: (v) => text(v, 'Invoice prefix', 20) ?? '',
+  invoice_next_no: (v) => int(v, 'Next invoice number', { min: 1, max: 99999999 }),
+  payment_details: (v) => text(v, 'How to pay', 1000),
   default_unit: (v) => { const t = text(v, 'Selling unit', 20); if (!t) throw new HttpError(400, 'Selling unit is required.'); return t },
 }
 

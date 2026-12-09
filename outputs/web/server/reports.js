@@ -135,12 +135,14 @@ router.get('/rota/week', async (req, res) => {
   for (let i = 0; i < 7; i++) {
     const d = addDays(start, i)
     const { rows } = await req.db.query(
-      `select r.customer_id, cu.name as customer_name, r.crop_id, c.name as crop_name, r.qty, r.unit,
-              exists (select 1 from orders o where o.user_id = $1 and o.customer_id = r.customer_id and o.delivery_date = $2::date and o.source = 'rota') as has_order
+      `select r.customer_id, cu.name as customer_name, r.crop_id, c.name as crop_name, r.product_id, pr.name as product_name,
+              coalesce(pr.name, c.name) as name, r.qty, r.unit,
+              exists (select 1 from orders o where o.user_id = $1 and o.customer_id = r.customer_id and o.rota_date = $2::date and o.source = 'rota') as has_order
          from rota_due($2::date) r
          join customers cu on cu.id = r.customer_id and cu.user_id = $1
-         join crops c on c.id = r.crop_id
-        order by cu.name, c.name`, [req.auth.userId, d])
+         left join crops c on c.id = r.crop_id
+         left join products pr on pr.id = r.product_id and pr.user_id = $1
+        order by cu.name, coalesce(pr.name, c.name)`, [req.auth.userId, d])
     out.push({ date: d, weekday: isoDow(d), lines: rows })
   }
   const weekNo = settings.rota_week1_start
@@ -175,7 +177,7 @@ router.get('/sales/weekly', async (req, res) => {
   const from = req.query.from ? date(req.query.from, 'from') : addDays(to, -83)
   if (from > to) throw new HttpError(400, 'from must not be after to.')
   if (daysBetween(from, to) > 1100) throw new HttpError(400, 'Choose a range of three years or less.')
-  const [cust, crops] = await Promise.all([
+  const [cust, crops, products] = await Promise.all([
     req.db.query(`select week_start::text, customer_id, customer_name, orders, items_sold, lines_revenue::float8, delivery_charges::float8,
                          revenue::float8, paid::float8, balance_owed::float8
                     from weekly_sales where week_start >= date_trunc('week', $1::date)::date and week_start <= $2::date
@@ -183,41 +185,76 @@ router.get('/sales/weekly', async (req, res) => {
     req.db.query(`select week_start::text, crop_id, crop_name, items_sold, revenue::float8, customers
                     from weekly_sales_by_crop where week_start >= date_trunc('week', $1::date)::date and week_start <= $2::date
                    order by week_start desc, revenue desc`, [from, to]),
+    req.db.query(`select week_start::text, product_id, product_name, items_sold, revenue::float8, customers
+                    from weekly_sales_by_product where week_start >= date_trunc('week', $1::date)::date and week_start <= $2::date
+                   order by week_start desc, revenue desc`, [from, to]),
   ])
   const weeks = new Map()
-  const week = (w) => weeks.get(w) ?? weeks.set(w, { week_start: w, orders: 0, items_sold: 0, revenue: 0, delivery_charges: 0, paid: 0, balance_owed: 0, customers: [], crops: [] }).get(w)
+  const week = (w) => weeks.get(w) ?? weeks.set(w, { week_start: w, orders: 0, items_sold: 0, revenue: 0, delivery_charges: 0, paid: 0, balance_owed: 0, customers: [], crops: [], products: [] }).get(w)
   for (const r of cust.rows) {
     const w = week(r.week_start)
     w.orders += r.orders; w.items_sold += r.items_sold; w.revenue += r.revenue; w.delivery_charges += r.delivery_charges; w.paid += r.paid; w.balance_owed += r.balance_owed
     w.customers.push(r)
   }
   for (const r of crops.rows) week(r.week_start).crops.push(r)
+  for (const r of products.rows) week(r.week_start).products.push(r)
   const list = [...weeks.values()]
   res.json({ ok: true, from, to, weeks: list, total_revenue: list.reduce((a, w) => a + w.revenue, 0) })
 })
 
+// ---- sales and profit by customer ----------------------------------------------------------------------------------
+// One row per week and customer: revenue (sold lines + delivery charges), cost AS LOGGED on the order lines when they were added
+// (order_lines.unit_cost; later price changes never touch it) and profit. Lines whose cost could not be worked out are counted
+// in unpriced_lines: their cost is missing, so profit for that customer is overstated by that much. The page groups weeks into
+// months / ranges itself, so changing the range there needs no new request.
+router.get('/sales/customers', async (req, res) => {
+  const to = req.query.to ? date(req.query.to, 'to') : todayIso()
+  const from = req.query.from ? date(req.query.from, 'from') : addDays(to, -(365 * 2))
+  if (from > to) throw new HttpError(400, 'from must not be after to.')
+  if (daysBetween(from, to) > 1100) throw new HttpError(400, 'Choose a range of three years or less.')
+  const userId = req.auth.userId
+  const { rows } = await req.db.query(
+    `with o as (
+       select o.id, o.customer_id, date_trunc('week', o.delivery_date)::date as wk, o.delivery_charge
+         from orders o where o.user_id = $1 and o.status in ('confirmed', 'delivered') and o.delivery_date between $2::date and $3::date
+     ), l as (
+       select o.customer_id, o.wk, sum(l.line_total) as lines_revenue, sum(l.line_cost) as cost,
+              (count(*) filter (where l.unit_cost is null and l.qty_sold > 0))::int as unpriced
+         from o join order_lines l on l.order_id = o.id and l.user_id = $1 group by 1, 2
+     ), d as (
+       select customer_id, wk, count(*)::int as orders, sum(delivery_charge) as delivery from o group by 1, 2
+     )
+     select d.wk::text as week_start, d.customer_id, c.name as customer_name, d.orders,
+            (coalesce(l.lines_revenue, 0) + d.delivery)::float8 as revenue, coalesce(l.cost, 0)::float8 as cost,
+            (coalesce(l.lines_revenue, 0) + d.delivery - coalesce(l.cost, 0))::float8 as profit, coalesce(l.unpriced, 0) as unpriced_lines
+       from d join customers c on c.id = d.customer_id and c.user_id = $1
+       left join l on l.customer_id = d.customer_id and l.wk = d.wk
+      order by d.wk, c.name`, [userId, from, to])
+  res.json({ ok: true, from, to, count: rows.length, rows })
+})
+
 // ---- forecast ------------------------------------------------------------------------------------------------------
 // How many trays to sow, and by when, to meet what you have promised (orders) and expect (standing orders not yet turned into orders).
-//   units ordered -> grams (pack_weights) -> split mixes into their crops (mix_components) -> trays (your logged average yield)
+//   units ordered -> grams (a product's own crop grams, else pack_weights for older crop lines) -> split mixes into their crops (mix_components) -> trays (your logged average yield)
 //   -> sow date = harvest date minus days to harvest (planting guide, else your logged average).
 // Anything it cannot work out is listed under `missing` instead of being guessed. Trays already sown on that sow date are subtracted.
 export async function forecast(db, userId, from, to) {
   const settings = await loadSettings(db, userId)
   const { rows: orderDemand } = await db.query(
-    `select o.delivery_date::text as d, l.crop_id, l.unit, sum(l.qty_ordered)::int as qty
+    `select o.delivery_date::text as d, l.crop_id, l.product_id, l.unit, sum(l.qty_ordered)::int as qty
        from orders o join order_lines l on l.order_id = o.id and l.user_id = o.user_id
       where o.user_id = $1 and o.status in ('draft', 'confirmed', 'delivered') and o.delivery_date between $2::date and $3::date
-      group by 1, 2, 3`, [userId, from, to])
+      group by 1, 2, 3, 4`, [userId, from, to])
   const { rows: rotaDemand } = await db.query(
-    `select g.d::date::text as d, r.crop_id, r.unit, sum(r.qty)::int as qty
+    `select g.d::date::text as d, r.crop_id, r.product_id, r.unit, sum(r.qty)::int as qty
        from generate_series($2::date, $3::date, interval '1 day') as g(d)
        cross join lateral rota_due(g.d::date) r
       where not exists (select 1 from orders o where o.user_id = $1 and o.customer_id = r.customer_id
-                           and o.delivery_date = g.d::date and o.source = 'rota')
-      group by 1, 2, 3`, [userId, from, to])
+                           and o.rota_date = g.d::date and o.source = 'rota')
+      group by 1, 2, 3, 4`, [userId, from, to])
   const demand = [...orderDemand, ...rotaDemand]
 
-  const [crops, packs, stats, guide, mixes, sown] = (await Promise.all([
+  const [crops, packs, stats, guide, mixes, sown, prodCrops, prods] = (await Promise.all([
     db.query('select id, name, is_mix from crops'),
     db.query('select crop_id, unit, grams::float8 as grams from pack_weights where user_id = $1', [userId]),
     db.query('select crop_id, avg_yield_g_per_tray::float8 as y, avg_days_to_harvest::float8 as days from user_crop_stats where user_id = $1', [userId]),
@@ -229,7 +266,12 @@ export async function forecast(db, userId, from, to) {
          left join (select planting_id, sum(trays) as t from harvests where user_id = $1 group by 1) h on h.planting_id = p.id
          left join (select planting_id, sum(trays) as t from discards where user_id = $1 group by 1) x on x.planting_id = p.id
         where p.user_id = $1 group by 1, 2`, [userId]),
+    db.query('select product_id, crop_id, grams::float8 as grams from product_crops where user_id = $1', [userId]),
+    db.query('select id, name from products where user_id = $1', [userId]),
   ])).map((r) => r.rows)
+  const prodCropsOf = new Map()
+  for (const pc of prodCrops) { if (!prodCropsOf.has(pc.product_id)) prodCropsOf.set(pc.product_id, []); prodCropsOf.get(pc.product_id).push(pc) }
+  const prodName = new Map(prods.map((p) => [p.id, p.name]))
   const cropById = new Map(crops.map((c) => [c.id, c]))
   const packOf = new Map(packs.map((p) => [`${p.crop_id}|${p.unit}`, p.grams]))
   const yieldOf = new Map(stats.map((s) => [s.crop_id, s]))
@@ -238,22 +280,30 @@ export async function forecast(db, userId, from, to) {
   for (const m of mixes) { if (!mixOf.has(m.mix_crop_id)) mixOf.set(m.mix_crop_id, []); mixOf.get(m.mix_crop_id).push(m) }
   const alreadySown = new Map(sown.map((s) => [`${s.crop_id}|${s.sown_on}`, s.trays]))
 
-  const missing = { pack_weights: [], mix_components: [], yield: [], days_to_harvest: [], rota_anchor: false }
+  const missing = { pack_weights: [], product_crops: [], mix_components: [], yield: [], days_to_harvest: [], rota_anchor: false }
   const note = (list, key, v) => { if (!list.some((x) => x.key === key)) list.push({ key, ...v }) }
   const name = (cid) => cropById.get(cid)?.name ?? `crop ${cid}`
 
   // grams needed per (crop, delivery date)
   const need = new Map()
   const addNeed = (cid, d, g) => { const k = `${cid}|${d}`; need.set(k, (need.get(k) ?? 0) + g) }
+  const addCropGrams = (cid, d, grams) => {                    // a mix crop is split into its component crops
+    if (cropById.get(cid)?.is_mix) {
+      const parts = mixOf.get(cid)
+      if (!parts?.length) { note(missing.mix_components, String(cid), { crop_id: cid, crop_name: name(cid) }); return }
+      for (const p of parts) addNeed(p.component_crop_id, d, grams * p.pct / 100)
+    } else addNeed(cid, d, grams)
+  }
   for (const r of demand) {
+    if (r.product_id != null) {                                // a product: its own recipe says how many grams of each crop
+      const parts = prodCropsOf.get(r.product_id)
+      if (!parts?.length) { note(missing.product_crops, String(r.product_id), { product_id: r.product_id, product_name: prodName.get(r.product_id) ?? `product ${r.product_id}` }); continue }
+      for (const pc of parts) addCropGrams(pc.crop_id, r.d, pc.grams * r.qty)
+      continue
+    }
     const g = packOf.get(`${r.crop_id}|${r.unit}`)
     if (g == null) { note(missing.pack_weights, `${r.crop_id}|${r.unit}`, { crop_id: r.crop_id, crop_name: name(r.crop_id), unit: r.unit }); continue }
-    const grams = g * r.qty
-    if (cropById.get(r.crop_id)?.is_mix) {
-      const parts = mixOf.get(r.crop_id)
-      if (!parts?.length) { note(missing.mix_components, String(r.crop_id), { crop_id: r.crop_id, crop_name: name(r.crop_id) }); continue }
-      for (const p of parts) addNeed(p.component_crop_id, r.d, grams * p.pct / 100)
-    } else addNeed(r.crop_id, r.d, grams)
+    addCropGrams(r.crop_id, r.d, g * r.qty)
   }
 
   // harvest on the latest harvest day on/before delivery; sow on the latest planting day on/before harvest - days
@@ -288,7 +338,7 @@ export async function forecast(db, userId, from, to) {
     const { rows: [{ n }] } = await db.query(`select count(*)::int as n from customer_rota where user_id = $1 and cycle <> 'every'`, [userId])
     missing.rota_anchor = n > 0
   }
-  for (const k of ['pack_weights', 'mix_components', 'yield', 'days_to_harvest']) missing[k] = missing[k].map((x) => { const r = { ...x }; delete r.key; return r })
+  for (const k of ['pack_weights', 'product_crops', 'mix_components', 'yield', 'days_to_harvest']) missing[k] = missing[k].map((x) => { const r = { ...x }; delete r.key; return r })
   return { from, to, items, missing, complete: Object.values(missing).every((v) => (Array.isArray(v) ? v.length === 0 : !v)) }
 }
 

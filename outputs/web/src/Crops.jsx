@@ -1,22 +1,21 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
-import { api } from './auth.jsx'
+import { Fragment, useMemo, useState } from 'react'
+import { CropForm, MixForm } from './CropForm.jsx'
+import { keys, useResource, write } from './data.jsx'
+import { Err, useAction } from './ui.jsx'
 import './Crops.css'
 
 export default function Crops() {
-  const [crops, setCrops] = useState([])
-  const [error, setError] = useState(null)
-  const [loading, setLoading] = useState(true)
+  const res = useResource(keys.crops)                 // shared cache: on screen at once, refreshed quietly behind
+  const crops = useMemo(() => res.data?.crops ?? [], [res.data])
+  const error = res.error
+  const loading = res.loading
   const [q, setQ] = useState('')
   const [category, setCategory] = useState('')
   const [allergen, setAllergen] = useState('')
   const [open, setOpen] = useState(null)
-
-  useEffect(() => {
-    api('/api/crops')
-      .then((d) => (d.ok ? setCrops(d.crops) : setError(d.error)))
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false))
-  }, [])
+  const [editing, setEditing] = useState(null)        // null | 'new' | crop id
+  const [run, busy, err] = useAction()
+  const remove = (c) => confirm(`Delete your crop “${c.name}”? This cannot be undone.`) && run(() => write(`/api/crops/${c.id}`, { method: 'DELETE' }, ['/api/crops', '/api/guide']))
 
   const categories = useMemo(() => [...new Set(crops.map((c) => c.category))].sort(), [crops])
   const allergens = useMemo(() => [...new Set(crops.flatMap((c) => c.allergens))].sort(), [crops])
@@ -26,7 +25,7 @@ export default function Crops() {
     return crops.filter(
       (c) =>
         (!needle || c.name.toLowerCase().includes(needle) || c.crop_group.toLowerCase().includes(needle)) &&
-        (!category || c.category === category) &&
+        (!category || (category === 'mine' ? c.is_custom : c.category === category)) &&
         (!allergen || (allergen === 'none' ? c.allergens.length === 0 : c.allergens.includes(allergen)))
     )
   }, [crops, q, category, allergen])
@@ -41,6 +40,7 @@ export default function Crops() {
         <input type="search" placeholder="Search crops…" value={q} onChange={(e) => setQ(e.target.value)} />
         <select value={category} onChange={(e) => setCategory(e.target.value)}>
           <option value="">All categories</option>
+          <option value="mine">My own crops</option>
           {categories.map((c) => <option key={c}>{c}</option>)}
         </select>
         <select value={allergen} onChange={(e) => setAllergen(e.target.value)}>
@@ -48,7 +48,10 @@ export default function Crops() {
           <option value="none">No declarable allergens</option>
           {allergens.map((a) => <option key={a} value={a}>Contains {a}</option>)}
         </select>
+        <button type="button" className="primary" onClick={() => setEditing('new')}>Add my own crop</button>
       </div>
+      {editing === 'new' && <CropForm onDone={(id) => { setEditing(null); if (id) { setQ(''); setAllergen(''); setCategory('mine'); setOpen(id) } }} />}
+      <Err msg={err} />
       <div className="crops-scroll">
         <table>
           <thead>
@@ -60,7 +63,7 @@ export default function Crops() {
             {shown.map((c) => (
               <Fragment key={c.id}>
                 <tr onClick={() => setOpen(open === c.id ? null : c.id)} className="clickable">
-                  <td>{c.name}</td>
+                  <td><button type="button" className="plain rowbtn" aria-expanded={open === c.id}>{c.name}</button>{c.is_custom && <span className="muted"> · yours</span>}</td>
                   <td>{c.category}</td>
                   <td>
                     {c.allergens.length
@@ -74,7 +77,11 @@ export default function Crops() {
                     <td colSpan={3}>
                       {c.allergen_notes && <p><b>Allergen notes:</b> {c.allergen_notes}</p>}
                       {c.notes && <p><b>Notes:</b> {c.notes}</p>}
-                      <p><b>Listed by:</b> {c.seed_sources.join(', ')}</p>
+                      {c.seed_sources.length > 0 && <p><b>Listed by:</b> {c.seed_sources.join(', ')}</p>}
+                      {editing === c.id ? <CropForm crop={c} onDone={() => setEditing(null)} /> : c.is_custom && (
+                        <p><button type="button" onClick={() => setEditing(c.id)}>Edit</button> <button type="button" className="danger" disabled={busy} onClick={() => remove(c)}>Delete</button></p>
+                      )}
+                      {(c.is_mix || c.category === 'mix') && <MixForm crop={c} crops={crops} />}
                     </td>
                   </tr>
                 )}
@@ -83,7 +90,7 @@ export default function Crops() {
           </tbody>
         </table>
       </div>
-      <p className="muted">* Allergens not yet verified against supplier spec sheets.</p>
+      <p className="muted">Press a crop to see its details. Crops from the shared list cannot be changed; your own can. * Allergens not yet verified against supplier spec sheets.</p>
     </section>
   )
 }

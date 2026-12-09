@@ -10,12 +10,15 @@
     "preview": "vite preview",
     "server": "node server/index.js",
     "db:migrate": "node server/db/migrate.js",
+    "db:crops": "node server/db/seed-crops.js",
     "auth:keygen": "node server/cli.js keygen",
     "auth:owner": "node server/cli.js create-owner",
     "auth:purge": "node server/cli.js purge",
     "test": "NODE_ENV=test node --test --test-concurrency=1 'server/test/*.test.js'"
   },
   "dependencies": {
+    "@fontsource-variable/manrope": "^5.3.2",
+    "@fontsource/dm-mono": "^5.3.1",
     "argon2": "^0.45.2",
     "cookie-parser": "^1.4.7",
     "dotenv": "^18.0.10",
@@ -25,7 +28,8 @@
     "jose": "^6.3.1",
     "pg": "^8.23.1",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7"
   },
   "devDependencies": {
     "@types/react": "^19.3.0",

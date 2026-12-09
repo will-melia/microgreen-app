@@ -12,9 +12,12 @@ Apply with `npm run db:migrate` (files run in name order, all idempotent, one ad
 | `04_grow.sql` | planting_guide → plantings → harvests / discards → user_crop_stats |
 | `05_costs.sql` | cost_settings, cost_items → purchases / recipe_lines (dated, no overlapping lines per ingredient) / equipment_assets / overheads; views item_unit_costs, recipe_line_costs, crop_consumable_cost_per_tray, tray_depreciation_per_use, daily_overhead_costs; `item_unit_cost_asof()` |
 | `06_seed.sql` | seed_batches (optional link to a purchase); adds plantings.seed_batch_id |
-| `07_sales.sql` | customers, prices, pack_weights, customer_rota, orders → order_lines / order_payments; views order_totals, customer_sales, weekly_sales (week × customer), weekly_sales_by_crop (week × crop); `price_for()`, `rota_due()` |
+| `07_sales.sql` | customers, prices, pack_weights, customer_rota, orders → order_lines / order_payments; views order_totals, customer_sales, weekly_sales (week × customer), weekly_sales_by_crop (week × crop); `price_for()`, `rota_due()`. `orders.rota_date` is the standing-order day an order was made for, so moving its delivery date never creates it twice |
 | `08_experiments.sql` | experiments → experiment_trays |
 | `09_billing.sql` | subscriptions (free/paid), token_ledger (append-only), `token_balance()`. Account data: no access for the app role |
+| `09_products.sql` | products → product_crops (grams of each crop per unit) / product_packaging (packaging cost items per unit, only `packaging`/`label` consumables) |
+| `11_cost_snapshots.sql` | `plantings.tray_cost` / `order_lines.unit_cost` (+ `cost_snapshot`, `cost_logged_at`, `line_cost`): the cost AT THE TIME it was logged; a trigger locks a logged number (no new tables) |
+| `12_rule_names.sql` | fixed names for the either/or rules on recipes, equipment and overheads, so `auth/middleware.js` can explain them in plain words |
 | `10_security.sql` | role `microgreen_app`, grants, row-level security policies |
 
 ## How links stay inside one user

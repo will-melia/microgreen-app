@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { scoped } from './auth/middleware.js'
 import { HttpError } from './auth/validate.js'
 import { body, date, id, int, num, optId, text } from './input.js'
+import { logPlantingCost } from './snapshots.js'
 
 // Every route here runs through req.db: as this user, under row-level security (see db.js and db/10_security.sql), and each
 // query also names user_id explicitly. Nothing accepts a user id from the client.
@@ -109,6 +110,7 @@ router.delete('/guide/:cropId', async (req, res) => {
 const PLANTING_SELECT = `
   select p.id, p.crop_id, c.name as crop_name, p.sown_on, p.trays, p.seed_g_per_tray, p.medium, p.notes,
          p.seed_batch_id, sb.batch_ref as seed_batch_ref,
+         p.tray_cost::float8 as tray_cost, (p.tray_cost * p.trays)::float8 as total_cost, p.cost_logged_at, p.cost_snapshot,
          coalesce(h.trays, 0)::int as trays_harvested,
          coalesce(x.trays, 0)::int as trays_discarded,
          (p.trays - coalesce(h.trays, 0) - coalesce(x.trays, 0))::int as trays_remaining,
@@ -144,6 +146,7 @@ router.post('/plantings', async (req, res) => {
       `insert into plantings (user_id, crop_id, sown_on, trays, seed_g_per_tray, medium, notes, seed_batch_id)
        values ($1,$2,$3,$4,$5,$6,$7,$8) returning id`,
       [req.auth.userId, cropId, sownOn, trays, seed, medium, notes, batchId])
+    await logPlantingCost(c, req.auth.userId, r.id)          // what a tray cost on the day it was sown, written down now
     return r.id
   })
   res.status(201).json({ ok: true, id: out })
@@ -153,10 +156,10 @@ router.patch('/plantings/:id', async (req, res) => {
   const pid = id(req.params.id)
   const b = body(req)
   await req.db.tx(async (c) => {
-    const { rows: [p] } = await c.query('select * from plantings where id=$1 and user_id=$2 for update', [pid, req.auth.userId])
+    const { rows: [p] } = await c.query('select *, sown_on::text as sown_text from plantings where id=$1 and user_id=$2 for update', [pid, req.auth.userId])
     if (!p) throw new HttpError(404, 'Planting not found.')
     const next = {
-      sown_on: 'sown_on' in b ? date(b.sown_on, 'Sown on') : p.sown_on.toISOString?.().slice(0, 10) ?? p.sown_on,
+      sown_on: 'sown_on' in b ? date(b.sown_on, 'Sown on') : p.sown_text,
       trays: 'trays' in b ? int(b.trays, 'Trays') : p.trays,
       seed: 'seed_g_per_tray' in b ? num(b.seed_g_per_tray, 'Seed per tray (g)', { min: 0, max: 5000, exclusiveMin: true }) : p.seed_g_per_tray,
       medium: 'medium' in b ? text(b.medium, 'Medium', 100) : p.medium,
@@ -173,6 +176,9 @@ router.patch('/plantings/:id', async (req, res) => {
     await c.query(
       'update plantings set sown_on=$3, trays=$4, seed_g_per_tray=$5, medium=$6, notes=$7, seed_batch_id=$8 where id=$1 and user_id=$2',
       [pid, req.auth.userId, next.sown_on, next.trays, next.seed, next.medium, next.notes, next.batch])
+    // correcting WHEN or HOW MUCH was sown changes what that planting cost; a price change never does
+    if (next.sown_on !== p.sown_text || Number(next.seed ?? 0) !== Number(p.seed_g_per_tray ?? 0)) await logPlantingCost(c, req.auth.userId, pid, { recost: true, basis: 're-logged' })
+    else await logPlantingCost(c, req.auth.userId, pid, { basis: 'logged late' })
     await refreshStats(c, req.auth.userId, p.crop_id)
   })
   res.json({ ok: true })
@@ -444,6 +450,40 @@ async function linkPurchase(db, f) {
   f.cost = null
 }
 
+/**
+ * Buying a bag of seed is also a purchase: record it under the crop's seed cost item (made if it does not exist) and link the two, so
+ * the tray cost uses the price you paid. Also makes sure the crop's tray recipe includes seed, using the planting guide's grams.
+ */
+async function buySeed(c, userId, f) {
+  if (f.purchase_id != null || f.bought_g == null || f.cost == null) return
+  const on = f.purchased_on ?? today()
+  const { rows: [crop] } = f.crop_id != null ? await c.query('select name from crops where id = $1', [f.crop_id]) : { rows: [] }
+  const name = `${crop?.name ?? f.crop_name} seed`.slice(0, 120)
+  let { rows: [item] } = f.crop_id == null ? { rows: [] } : await c.query(
+    `select i.id from recipe_lines r join cost_items i on i.id = r.item_id and i.user_id = r.user_id
+      where r.user_id = $1 and r.crop_id = $2 and i.category = 'seed' and i.unit = 'g' and not i.archived order by r.valid_from desc nulls last, r.id desc limit 1`, [userId, f.crop_id])
+  const inRecipe = !!item
+  if (!item) ({ rows: [item] } = await c.query("select id from cost_items where user_id = $1 and name = $2 and kind = 'consumable' and unit = 'g'", [userId, name]))
+  if (!item) ({ rows: [item] } = await c.query("insert into cost_items (user_id, name, kind, unit, category) values ($1, $2, 'consumable', 'g', 'seed') returning id", [userId, name]))
+  const { rows: [p] } = await c.query(
+    'insert into purchases (user_id, item_id, supplier, purchased_on, price_paid, pack_size, notes) values ($1,$2,$3,$4,$5,$6,$7) returning id',
+    [userId, item.id, f.supplier, on, f.cost, f.bought_g, `Seed batch ${f.batch_ref}`])
+  if (f.crop_id != null && !inRecipe) await c.query('insert into recipe_lines (user_id, crop_id, item_id, from_planting_guide) values ($1,$2,$3,true)', [userId, f.crop_id, item.id])
+  Object.assign(f, { purchase_id: p.id, bought_g: null, cost: null, purchased_on: on })
+}
+
+/** A linked batch shows its purchase's size, price and date, so correcting them on the batch corrects the purchase. */
+async function syncPurchase(c, userId, b, f) {
+  if (f.purchase_id == null) return
+  const set = {}
+  if ('bought_g' in b) { set.pack_size = num(b.bought_g, 'Bought (g)', { min: 0, max: 1e8, exclusiveMin: true }); if (set.pack_size === null) throw new HttpError(400, 'Bought (g) is needed: this bag is also in your purchases.') }
+  if ('cost' in b) { set.price_paid = num(b.cost, 'Cost', { max: 1e6 }); if (set.price_paid === null) throw new HttpError(400, 'Cost is needed: this bag is also in your purchases.') }
+  if (b.purchased_on) set.purchased_on = f.purchased_on
+  if ('supplier' in b) set.supplier = f.supplier
+  const cols = Object.keys(set)
+  if (cols.length) await c.query(`update purchases set ${cols.map((k, i) => `${k} = $${i + 3}`).join(', ')} where id = $1 and user_id = $2`, [f.purchase_id, userId, ...cols.map((k) => set[k])])
+}
+
 const dupRef = (e) => { if (e.code === '23505') throw new HttpError(409, 'You already have a seed batch with that reference.'); throw e }
 
 router.get('/seed-batches', async (req, res) => {
@@ -454,12 +494,15 @@ router.get('/seed-batches', async (req, res) => {
 router.post('/seed-batches', async (req, res) => {
   const b = body(req)
   const f = batchFields({ tracking: 'waiting', ...b })
-  if (f.crop_id != null) await cropExists(req.db, f.crop_id)
-  await linkPurchase(req.db, f)
-  const { rows: [r] } = await req.db.query(
-    `insert into seed_batches (user_id, ${BATCH_COLS.join(', ')})
-     values ($1, ${BATCH_COLS.map((_, i) => `$${i + 2}`).join(', ')}) returning id`,
-    [req.auth.userId, ...BATCH_COLS.map((k) => f[k])]).catch(dupRef)
+  const r = await req.db.tx(async (c) => {
+    if (f.crop_id != null) await cropExists(c, f.crop_id)
+    await linkPurchase(c, f)
+    if (b.record_purchase === true) await buySeed(c, req.auth.userId, f)
+    return (await c.query(
+      `insert into seed_batches (user_id, ${BATCH_COLS.join(', ')})
+       values ($1, ${BATCH_COLS.map((_, i) => `$${i + 2}`).join(', ')}) returning id`,
+      [req.auth.userId, ...BATCH_COLS.map((k) => f[k])]).catch(dupRef)).rows[0]
+  })
   res.status(201).json({ ok: true, id: r.id })
 })
 
@@ -469,9 +512,12 @@ router.patch('/seed-batches/:id', async (req, res) => {
     const { rows: [prev] } = await c.query(`select *, purchased_on::text as purchased_on, start_used_on::text as start_used_on, end_used_on::text as end_used_on
          from seed_batches where id=$1 and user_id=$2 for update`, [bid, req.auth.userId])
     if (!prev) throw new HttpError(404, 'Seed batch not found.')
-    const f = batchFields(body(req), prev)
+    const b = body(req)
+    const f = batchFields(b, prev)
     if (f.crop_id != null) await cropExists(c, f.crop_id)
+    if (f.purchase_id != null && f.purchase_id === prev.purchase_id) await syncPurchase(c, req.auth.userId, b, f)
     await linkPurchase(c, f)
+    if (b.record_purchase === true) await buySeed(c, req.auth.userId, f)
     await c.query(`update seed_batches set ${BATCH_COLS.map((k, i) => `${k}=$${i + 3}`).join(', ')} where id=$1 and user_id=$2`,
       [bid, req.auth.userId, ...BATCH_COLS.map((k) => f[k])]).catch(dupRef)
   })

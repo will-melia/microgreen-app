@@ -1,35 +1,19 @@
-import { useState } from 'react'
+import { useEffect } from 'react'
 import { AuthProvider, useAuth } from './auth.jsx'
-import Onboarding from './Onboarding.jsx'
+import { clearData, resetPreload } from './data.jsx'
 import AuthScreens from './AuthScreens.jsx'
 
 function Inner({ children }) {
-  const { user, signOut, reloadUser } = useAuth()
-  const [editing, setEditing] = useState(false)
+  const { user, signOut: rawSignOut, reloadUser } = useAuth()
+  // forget every cached number when nobody is signed in, so the next person never sees the last person's data (data.jsx)
+  useEffect(() => { if (user === null) { clearData(); resetPreload() } }, [user])
+  const signOut = async () => { await rawSignOut(); clearData(); resetPreload() }
   if (user === undefined) return <p style={{ fontFamily: 'system-ui', margin: '4rem auto', textAlign: 'center' }}>Loading…</p>
   if (!user) return <AuthScreens />
-  // TESTING: floating sign-out on every signed-in page (onboarding included). Remove when no longer needed.
-  const testLogout = (
-    <button onClick={signOut} style={{ position: 'fixed', top: 8, right: 8, zIndex: 1000, padding: '4px 10px', background: '#fff', border: '1px solid #999', borderRadius: 4, cursor: 'pointer' }}>
-      Sign out
-    </button>
-  )
-  if (!user.onboarded || editing) {
-    return <>{testLogout}<Onboarding firstTime={!user.onboarded} onDone={async () => { await reloadUser(); setEditing(false) }} onCancel={() => setEditing(false)} /></>
-  }
-  return (
-    <>
-      <div style={{ fontFamily: 'system-ui', display: 'flex', justifyContent: 'flex-end', gap: '1rem', padding: '.5rem 100px .5rem 1rem' }}>
-        <span>{user.displayName} ({user.role})</span>
-        <button onClick={() => setEditing(true)}>Farm profile</button>
-      </div>
-      {testLogout}
-      {children}
-    </>
-  )
+  return typeof children === 'function' ? children({ user, signOut, reloadUser }) : children
 }
 
-/** Renders children only for signed-in users. */
+/** Renders children only for signed-in users. Children may be a function receiving { user, signOut, reloadUser }. */
 export default function Gate({ children }) {
   return <AuthProvider><Inner>{children}</Inner></AuthProvider>
 }

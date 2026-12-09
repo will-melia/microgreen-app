@@ -32,12 +32,13 @@ declare
     'cost_settings','cost_items','purchases','recipe_lines','equipment_assets','overheads',
     'seed_batches',
     'customers','customer_rota','prices','pack_weights','orders','order_lines','order_payments',
-    'experiments','experiment_trays','mix_components'];
+    'experiments','experiment_trays','mix_components',
+    'products','product_crops','product_packaging','product_prices'];
   -- of those, the columns that point at crops: a row may only use a crop the user can see (shared catalogue or their own)
   crop_cols jsonb := '{
     "planting_guide":["crop_id"], "plantings":["crop_id"], "user_crop_stats":["crop_id"], "recipe_lines":["crop_id"],
     "seed_batches":["crop_id"], "customer_rota":["crop_id"], "prices":["crop_id"], "pack_weights":["crop_id"],
-    "order_lines":["crop_id"], "experiments":["crop_id"], "mix_components":["mix_crop_id","component_crop_id"]}';
+    "order_lines":["crop_id"], "experiments":["crop_id"], "mix_components":["mix_crop_id","component_crop_id"], "product_crops":["crop_id"]}';
   c text;
   check_sql text;
 begin
@@ -76,4 +77,4 @@ create policy delete_own on crops for delete to microgreen_app using (user_id = 
 
 -- Views read through app_user() themselves (see their files), so read access is all they need.
 grant select on item_unit_costs, recipe_line_costs, crop_consumable_cost_per_tray, tray_depreciation_per_use,
-                daily_overhead_costs, order_totals, customer_sales, weekly_sales, weekly_sales_by_crop to microgreen_app;
+                daily_overhead_costs, order_totals, customer_sales, weekly_sales, weekly_sales_by_crop, weekly_sales_by_product to microgreen_app;

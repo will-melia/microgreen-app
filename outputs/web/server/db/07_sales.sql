@@ -166,7 +166,19 @@ alter table orders add column if not exists delivery_charge numeric(12,2) not nu
 create index if not exists orders_user_idx on orders (user_id, delivery_date desc);
 -- One generated order per customer per delivery day, however many times the rota is generated. A cancelled one still
 -- counts as "dealt with", so generating again does not bring a cancelled delivery back.
-create unique index if not exists orders_rota_once on orders (user_id, customer_id, delivery_date) where source = 'rota';
+-- rota_date = the standing-order day the order was generated for. Moving the delivery to another day keeps rota_date, so generating
+-- again does not create the original day's order a second time.
+alter table orders add column if not exists rota_date date;
+update orders set rota_date = delivery_date where source = 'rota' and rota_date is null;
+create or replace function orders_set_rota_date() returns trigger language plpgsql as $$
+begin
+  if new.source = 'rota' and new.rota_date is null then new.rota_date := new.delivery_date; end if;
+  return new;
+end $$;
+drop trigger if exists orders_set_rota_date_trg on orders;
+create trigger orders_set_rota_date_trg before insert or update on orders for each row execute function orders_set_rota_date();
+drop index if exists orders_rota_once;
+create unique index if not exists orders_rota_day_once on orders (user_id, customer_id, rota_date) where source = 'rota';
 drop trigger if exists touch_updated_at on orders;
 create trigger touch_updated_at before update on orders for each row execute function touch_updated_at();
 create index if not exists orders_customer_idx on orders (user_id, customer_id, delivery_date desc);
@@ -274,18 +286,4 @@ select o.user_id, date_trunc('week', o.delivery_date)::date as week_start, l.cro
  where o.user_id = app_user() and o.status in ('confirmed','delivered')
  group by o.user_id, date_trunc('week', o.delivery_date), l.crop_id, cr.name;
 
--- The standing-order lines that fall due on a given date: right weekday, within valid_from..valid_to, customer still
--- active, and for week1 / week2 lines the right alternate week (from user_settings.rota_week1_start).
-create or replace function rota_due(p_date date)
-returns table (rota_id bigint, customer_id bigint, crop_id integer, qty integer, unit text)
-language sql stable as $$
-  select r.id, r.customer_id, r.crop_id, r.qty, r.unit
-    from customer_rota r
-    join customers c on c.id = r.customer_id and c.user_id = r.user_id
-    left join user_settings s on s.user_id = r.user_id
-   where r.user_id = app_user() and c.active
-     and r.weekday = extract(isodow from p_date)::int
-     and r.valid_from <= p_date and (r.valid_to is null or r.valid_to >= p_date)
-     and (r.cycle = 'every'
-          or (s.rota_week1_start is not null and r.cycle = 'week' || rota_week_of(p_date, s.rota_week1_start)::text))
-$$;
+-- (rota_due() lives in 09_products.sql: standing-order lines can be a crop or a product.)

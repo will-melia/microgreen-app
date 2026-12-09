@@ -90,6 +90,12 @@ create table if not exists user_settings (
   updated_at       timestamptz not null default now()
 );
 
+-- Invoices: the number the next invoice gets (prefix + number) and how customers should pay (printed on the invoice, typed by the user).
+alter table user_settings
+  add column if not exists invoice_prefix  text not null default 'INV-' check (char_length(invoice_prefix) <= 20),
+  add column if not exists invoice_next_no integer not null default 1 check (invoice_next_no between 1 and 99999999),
+  add column if not exists payment_details text check (char_length(payment_details) <= 1000);
+
 drop trigger if exists touch_updated_at on farm_profile;
 create trigger touch_updated_at before update on farm_profile for each row execute function touch_updated_at();
 drop trigger if exists touch_updated_at on user_settings;

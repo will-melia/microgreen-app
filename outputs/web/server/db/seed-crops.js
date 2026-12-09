@@ -2,12 +2,8 @@
 // Sources: P = premierseedsdirect.com/microgreens-seeds, G = growsowgreener.co.uk sprouting-seeds collection.
 // Run: node server/db/seed-crops.js
 import 'dotenv/config'
-import fs from 'node:fs'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 
-const here = path.dirname(fileURLToPath(import.meta.url))
 
 const SRC = { P: 'Premier Seeds Direct', G: 'Grow Sow Greener' }
 
@@ -146,7 +142,6 @@ for (const c of crops) {
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
 try {
-  await pool.query(fs.readFileSync(path.join(here, 'schema.sql'), 'utf8'))
   for (const c of crops) {
     await pool.query(
       `insert into crops (slug,name,crop_group,category,is_mix,allergens,allergen_notes,seed_sources,notes,allergen_verified)

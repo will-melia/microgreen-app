@@ -22,3 +22,13 @@
 .seed-status.ok { background: #16a34a33; border-color: #16a34a; }
 .seed-status.wait { background: #ca8a0433; border-color: #ca8a04; }
 .seed-status.done { background: #8883; }
+
+/* inside the card shell of the router pages */
+.grow-card .grow { color: inherit; }
+.grow input[type=search] { max-width: 420px; }
+.grow-form label { font-weight: 600; color: var(--ink-soft); }
+.grow-form button[type=submit] { background: var(--forest); color: #fff; border-color: var(--forest); }
+.grow .seed-status { font-weight: 600; }
+
+.grow-form label.batch-buy { flex: 1 1 100%; flex-direction: row; align-items: center; gap: .5rem; }
+.grow .trials .grow-scroll { margin: 0; }

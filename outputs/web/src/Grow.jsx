@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { api as authedFetch } from './auth.jsx'
+import Trials from './Trials.jsx'
+import { invalidate, useResource } from './data.jsx'
 import './Grow.css'
 
 // auth.jsx's api() resolves to { ok:false, error } on failure; the tabs below expect a thrown Error.
@@ -13,10 +15,8 @@ async function api(path, opts) {
 
 const TABS = [
   ['guide', 'Planting guide'],
-  ['seeds', 'Seed batches'],
-  ['plantings', 'Planting log'],
-  ['harvests', 'Harvest log'],
   ['yield', 'Yield'],
+  ['trials', 'Trials'],
 ]
 const today = () => new Date().toISOString().slice(0, 10)
 const n1 = (v) => (v == null || v === '' ? '—' : String(Math.round(Number(v) * 10) / 10))
@@ -24,17 +24,13 @@ const d = (v) => (v ? String(v).slice(0, 10) : '—')
 const gbp = (v, dp = 2) => (v == null ? '—' : `£${Number(v).toFixed(dp)}`)
 const grams = (v) => (v == null ? '—' : Number(v).toLocaleString('en-GB', { maximumFractionDigits: 0 }) + ' g')
 
+// Cached loader (see data.jsx): shows what is already cached at once and refreshes quietly behind it. Returns [data, error, reload].
 function useLoad(path, key) {
-  const [data, setData] = useState(null)
-  const [error, setError] = useState(null)
-  const load = useCallback(() => {
-    api(path).then((r) => { setData(r[key]); setError(null) }).catch((e) => setError(e.message))
-  }, [path, key])
-  useEffect(() => { load() }, [load])
-  return [data, error, load]
+  const res = useResource(path)
+  return [res.data?.[key], res.error, res.refresh]
 }
 
-function useCrops() {
+export function useCrops() {
   const [crops] = useLoad('/api/crops', 'crops')
   return crops || []
 }
@@ -51,7 +47,7 @@ function CropSelect({ crops, value, onChange, required = true }) {
 }
 
 // ------------------------------------------------------------------ Planting guide
-function Guide() {
+export function Guide() {
   const [rows, error, reload] = useLoad('/api/guide', 'guide')
   const [q, setQ] = useState('')
   const [editing, setEditing] = useState(null)
@@ -72,7 +68,7 @@ function Guide() {
   }
   const save = async (e) => {
     e.preventDefault()
-    try { await api(`/api/guide/${editing}`, { method: 'PUT', body: form }); setEditing(null); reload() } catch (x) { setErr(x.message) }
+    try { await api(`/api/guide/${editing}`, { method: 'PUT', body: form }); setEditing(null); reload(); invalidate('/api/costs', '/api/products/costs', '/api/plantings', '/api/seed-batches', '/api/forecast') } catch (x) { setErr(x.message) }
   }
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
 
@@ -120,11 +116,11 @@ function Guide() {
 // ------------------------------------------------------------------ Seed batches
 const BATCH_BLANK = {
   batch_ref: '', crop_id: '', crop_name: '', variety: '', supplier: '', product_url: '', purchased_on: '',
-  bought_g: '', cost: '', tracking: 'waiting', start_used_on: '', end_used_on: '', seed_g_per_tray: '', used_before_g: '', notes: '',
+  bought_g: '', cost: '', tracking: 'waiting', start_used_on: '', end_used_on: '', seed_g_per_tray: '', used_before_g: '', notes: '', record_purchase: true,
 }
 const STATUS_CLASS = { TRACKING: 'ok', FINISHED: 'done', 'WAITING TO START': 'wait', IGNORED: 'faint' }
 
-function SeedBatches({ crops }) {
+export function SeedBatches({ crops }) {
   const [rows, error, reload] = useLoad('/api/seed-batches', 'batches')
   const [form, setForm] = useState(BATCH_BLANK)
   const [editing, setEditing] = useState(null)       // batch id, or 'new'
@@ -147,15 +143,17 @@ function SeedBatches({ crops }) {
       batch_ref: r.batch_ref, crop_id: r.crop_id ?? '', crop_name: r.crop_name, variety: r.variety ?? '', supplier: r.supplier ?? '',
       product_url: r.product_url ?? '', purchased_on: r.purchased_on ?? '', bought_g: r.bought_g ?? '', cost: r.cost ?? '',
       tracking: r.tracking, start_used_on: r.start_override ?? '', end_used_on: r.end_override ?? '',
-      seed_g_per_tray: r.seed_g_per_tray ?? '', used_before_g: r.used_before_g || '', notes: r.notes ?? '',
+      seed_g_per_tray: r.seed_g_per_tray ?? '', used_before_g: r.used_before_g || '', notes: r.notes ?? '', record_purchase: !r.purchase_id, linked: !!r.purchase_id,
     } : BATCH_BLANK)
   }
   const save = async (e) => {
     e.preventDefault()
+    const { linked: _linked, ...f } = form
+    const body = { ...f, record_purchase: !!f.record_purchase && f.bought_g !== '' && f.cost !== '' }
     try {
       await api(editing === 'new' ? '/api/seed-batches' : `/api/seed-batches/${editing}`,
-        { method: editing === 'new' ? 'POST' : 'PATCH', body: form })
-      setEditing(null); setErr(null); reload()
+        { method: editing === 'new' ? 'POST' : 'PATCH', body })
+      setEditing(null); setErr(null); reload(); invalidate('/api/costs', '/api/products/costs', '/api/forecast')
     } catch (x) { setErr(x.message) }
   }
   const del = async (r) => {
@@ -189,6 +187,9 @@ function SeedBatches({ crops }) {
       <label>Used before logging (g)<input type="number" min="0" step="any" value={form.used_before_g} onChange={set('used_before_g')} /></label>
       <label className="wide">Product link<input type="url" maxLength={500} placeholder="https://…" value={form.product_url} onChange={set('product_url')} /></label>
       <label className="wide">Notes<input maxLength={2000} value={form.notes} onChange={set('notes')} /></label>
+      {form.linked
+        ? <p className="muted" style={{ flexBasis: '100%' }}>This bag is also in your purchases. Changing its size, cost, date or supplier here changes it there too.</p>
+        : <label className="batch-buy"><input type="checkbox" checked={!!form.record_purchase} onChange={(e) => setForm({ ...form, record_purchase: e.target.checked })} /> Also record it as a purchase, so this price is used in your tray costs (needs grams and cost)</label>}
       <Err msg={err} />
       <span><button type="submit">{editing === 'new' ? 'Add batch' : 'Save'}</button> <button type="button" onClick={() => setEditing(null)}>Cancel</button></span>
     </form>
@@ -234,119 +235,11 @@ function SeedBatches({ crops }) {
   )
 }
 
-// ------------------------------------------------------------------ Planting log
-function Plantings({ crops }) {
-  const [rows, error, reload] = useLoad('/api/plantings', 'plantings')
-  const blank = { crop_id: '', sown_on: today(), trays: 1, seed_g_per_tray: '', seed_batch_id: '', medium: '', notes: '' }
-  const [form, setForm] = useState(blank)
-  const [err, setErr] = useState(null)
-  const [batches] = useLoad('/api/seed-batches', 'batches')
-  const usable = (batches || []).filter((b) => b.tracking !== 'ignored' && b.status !== 'FINISHED'
-    && (!form.crop_id || b.crop_id == null || String(b.crop_id) === String(form.crop_id)))
-  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
-  const add = async (e) => {
-    e.preventDefault()
-    try { await api('/api/plantings', { method: 'POST', body: form }); setForm(blank); setErr(null); reload() } catch (x) { setErr(x.message) }
-  }
-  const del = async (r) => {
-    const extra = r.trays_harvested ? ` This also deletes its ${r.trays_harvested} harvested tray(s) from your harvest log.` : ''
-    if (!confirm(`Delete this ${r.crop_name} planting?${extra}`)) return
-    try { await api(`/api/plantings/${r.id}`, { method: 'DELETE' }); reload() } catch (x) { setErr(x.message) }
-  }
-  if (error) return <Err msg={error} />
-  return (
-    <>
-      <form onSubmit={add} className="grow-form">
-        <label>Crop<CropSelect crops={crops} value={form.crop_id} onChange={(v) => setForm({ ...form, crop_id: v })} /></label>
-        <label>Sown on<input type="date" required max={today()} value={form.sown_on} onChange={set('sown_on')} /></label>
-        <label>Trays<input type="number" required min="1" step="1" value={form.trays} onChange={set('trays')} /></label>
-        <label>Seed g/tray<input type="number" min="0" step="any" value={form.seed_g_per_tray} onChange={set('seed_g_per_tray')} /></label>
-        <label>Seed batch
-          <select value={form.seed_batch_id} onChange={set('seed_batch_id')}>
-            <option value="">None</option>
-            {usable.map((b) => <option key={b.id} value={b.id}>{b.batch_ref} · {b.crop_name} · {grams(b.left_g)} left</option>)}
-          </select>
-        </label>
-        <label>Medium<input maxLength={100} value={form.medium} onChange={set('medium')} /></label>
-        <label className="wide">Notes<input maxLength={2000} value={form.notes} onChange={set('notes')} /></label>
-        <button type="submit">Log planting</button>
-      </form>
-      <Err msg={err} />
-      {!rows ? <p>Loading…</p> : !rows.length ? <p className="muted">No plantings yet.</p> : (
-        <div className="grow-scroll"><table>
-          <thead><tr><th>Sown</th><th>Crop</th><th>Trays</th><th>Left to harvest</th><th>Seed g/tray</th><th>Seed batch</th><th>Expected harvest</th><th>Medium</th><th /></tr></thead>
-          <tbody>{rows.map((r) => (
-            <tr key={r.id}>
-              <td>{d(r.sown_on)}</td><td>{r.crop_name}{r.notes && <div className="muted">{r.notes}</div>}</td>
-              <td>{r.trays}</td><td>{r.trays_remaining}</td><td>{n1(r.seed_g_per_tray)}</td><td>{r.seed_batch_ref || '—'}</td>
-              <td>{r.trays_remaining ? d(r.expected_harvest_on) : 'done'}</td><td>{r.medium || '—'}</td>
-              <td><button onClick={() => del(r)}>Delete</button></td>
-            </tr>))}</tbody>
-        </table></div>
-      )}
-    </>
-  )
-}
-
-// ------------------------------------------------------------------ Harvest log
-function Harvests() {
-  const [rows, error, reload] = useLoad('/api/harvests', 'harvests')
-  const [plantings, , reloadPlantings] = useLoad('/api/plantings', 'plantings')
-  const open = (plantings || []).filter((p) => p.trays_remaining > 0)
-  const blank = { planting_id: '', harvested_on: today(), trays: 1, yield_g: '', notes: '' }
-  const [form, setForm] = useState(blank)
-  const [err, setErr] = useState(null)
-  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
-  const refresh = () => { reload(); reloadPlantings() }
-  const add = async (e) => {
-    e.preventDefault()
-    try { await api('/api/harvests', { method: 'POST', body: form }); setForm(blank); setErr(null); refresh() } catch (x) { setErr(x.message) }
-  }
-  const del = async (h) => {
-    if (!confirm(`Delete this ${h.crop_name} harvest (${d(h.harvested_on)})?`)) return
-    try { await api(`/api/harvests/${h.id}`, { method: 'DELETE' }); refresh() } catch (x) { setErr(x.message) }
-  }
-  if (error) return <Err msg={error} />
-  return (
-    <>
-      <form onSubmit={add} className="grow-form">
-        <label>Planting
-          <select required value={form.planting_id} onChange={set('planting_id')}>
-            <option value="">Choose planting…</option>
-            {open.map((p) => <option key={p.id} value={p.id}>{p.crop_name} · sown {d(p.sown_on)} · {p.trays_remaining} left</option>)}
-          </select>
-        </label>
-        <label>Harvested on<input type="date" required max={today()} value={form.harvested_on} onChange={set('harvested_on')} /></label>
-        <label>Trays<input type="number" required min="1" step="1" value={form.trays} onChange={set('trays')} /></label>
-        <label>Yield (g)<input type="number" required min="0" step="any" value={form.yield_g} onChange={set('yield_g')} /></label>
-        <label className="wide">Notes<input maxLength={2000} value={form.notes} onChange={set('notes')} /></label>
-        <button type="submit">Log harvest</button>
-      </form>
-      {!open.length && plantings && <p className="muted">No plantings with trays left to harvest. Log a planting first.</p>}
-      <Err msg={err} />
-      {!rows ? <p>Loading…</p> : !rows.length ? <p className="muted">No harvests yet.</p> : (
-        <div className="grow-scroll"><table>
-          <thead><tr><th>Harvested</th><th>Crop</th><th>Days</th><th>Trays</th><th>Yield g</th><th>g/tray</th><th /></tr></thead>
-          <tbody>{rows.map((h) => (
-            <tr key={h.id}>
-              <td>{d(h.harvested_on)}</td><td>{h.crop_name}{h.notes && <div className="muted">{h.notes}</div>}</td>
-              <td>{h.days_to_harvest}</td><td>{h.trays}</td><td>{n1(h.yield_g)}</td><td>{n1(h.yield_g_per_tray)}</td>
-              <td><button onClick={() => del(h)}>Delete</button></td>
-            </tr>))}</tbody>
-        </table></div>
-      )}
-    </>
-  )
-}
-
 // ------------------------------------------------------------------ Yield (stored per-user stats)
-function Yield() {
-  const [data, setData] = useState(null)
-  const [error, setError] = useState(null)
-  useEffect(() => {
-    api('/api/yield').then(setData).catch((e) => setError(e.message))
-  }, [])
-  if (error) return <Err msg={error} />
+export function Yield() {
+  const res = useResource('/api/yield')
+  const data = res.data
+  if (res.error) return <Err msg={res.error} />
   if (!data) return <p>Loading…</p>
   if (!data.yield.length) return <p className="muted">Your yield stats appear here once you log harvests.</p>
   return (
@@ -369,7 +262,6 @@ function Yield() {
 
 export default function Grow() {
   const [tab, setTab] = useState('guide')
-  const crops = useCrops()
   return (
     <section className="grow">
       <nav className="grow-tabs">
@@ -377,12 +269,9 @@ export default function Grow() {
           <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{label}</button>
         ))}
       </nav>
-      {/* key remounts the tab so data is always fresh after logging in another tab */}
-      {tab === 'guide' && <Guide key="g" />}
-      {tab === 'seeds' && <SeedBatches key="s" crops={crops} />}
-      {tab === 'plantings' && <Plantings key="p" crops={crops} />}
-      {tab === 'harvests' && <Harvests key="h" />}
-      {tab === 'yield' && <Yield key="y" />}
+      {tab === 'guide' && <Guide />}
+      {tab === 'yield' && <Yield />}
+      {tab === 'trials' && <Trials />}
     </section>
   )
 }

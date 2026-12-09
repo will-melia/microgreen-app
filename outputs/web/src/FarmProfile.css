@@ -1,0 +1,23 @@
+.fp { max-width: 720px; text-align: left; display: grid; gap: 16px; }
+.fp-sub { color: var(--ink-soft); margin-top: -8px; }
+.fp-card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 20px; }
+.fp-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.fp-pen { background: none; border: 0; color: var(--forest); width: 32px; height: 32px; border-radius: 6px; display: grid; place-items: center; }
+.fp-pen:hover:not(:disabled) { background: rgba(64,82,71,.1); }
+.fp-pen:disabled { opacity: .35; cursor: default; }
+.fp-list { margin: 0; display: grid; gap: 10px; }
+.fp-row { display: grid; grid-template-columns: 150px 1fr; gap: 12px; }
+.fp-row dt { color: var(--ink-soft); font-size: 13px; padding-top: 1px; }
+.fp-row dd { margin: 0; overflow-wrap: anywhere; }
+.fp-empty { color: var(--ink-soft); font-style: italic; opacity: .75; }
+.fp-line { display: block; }
+.fp-text { white-space: pre-wrap; }
+.fp-people { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.fp-kind { font-size: 12px; color: var(--ink-soft); border: 1px solid var(--line-strong); border-radius: 99px; padding: 0 8px; margin-left: 4px; }
+.fp-form { display: grid; gap: 14px; }
+.fp-actions { display: flex; justify-content: flex-end; gap: 8px; }
+@media (max-width: 520px) { .fp-row { grid-template-columns: 1fr; gap: 2px; } }
+/* The global `:root button:not(.plain)` rule outranks .ob-btn.primary, so restate the primary look here. */
+.fp-actions button.ob-btn.primary { background: var(--forest); border-color: var(--forest); color: #fff; font-weight: 600; padding: .35rem 1rem; }
+.fp-actions button.ob-btn.primary:hover:not(:disabled) { background: #33423a; }
+.fp-actions button:disabled { opacity: .6; cursor: default; }
