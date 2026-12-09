@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from './auth.jsx'
 import { write } from './data.jsx'
-import { Err, useAction } from './ui.jsx'
+import { AddCropHint, Err, growingCrops, useAction } from './ui.jsx'
 
 // Add or change one of your own crops (the shared catalogue is read-only), and say what goes into a mix you blend yourself.
 const CATEGORIES = ['brassica', 'mustard', 'legume', 'herb', 'root/leaf', 'flower', 'grain/grass', 'shoot', 'mix']
@@ -63,7 +63,7 @@ export function MixForm({ crop, crops }) {
           <div className="line-row" key={i}>
             <select required aria-label={`Green ${i + 1}`} value={p.crop_id} onChange={(e) => set(i, { crop_id: e.target.value })}>
               <option value="">Choose…</option>
-              {crops.filter((c) => c.id !== crop.id && !c.is_mix).map((c) => <option key={c.id} value={c.id} disabled={used.has(String(c.id)) && p.crop_id !== String(c.id)}>{c.name}</option>)}
+              {growingCrops(crops, p.crop_id).filter((c) => c.id !== crop.id && !c.is_mix).map((c) => <option key={c.id} value={c.id} disabled={used.has(String(c.id)) && p.crop_id !== String(c.id)}>{c.name}</option>)}
             </select>
             <label className="mini">Share %<input type="number" required min="0.1" max="100" step="any" aria-label={`Share of green ${i + 1}`} value={p.share_pct} onChange={(e) => set(i, { share_pct: e.target.value })} /></label>
             <button type="button" className="plain linkbtn danger" onClick={() => edit(parts.filter((_, j) => j !== i))}>Remove</button>
@@ -74,6 +74,7 @@ export function MixForm({ crop, crops }) {
           <span className={Math.abs(total - 100) < 0.01 || !parts.length ? 'muted' : 'foot warn'}>Total {Math.round(total * 10) / 10}%{parts.length > 0 && Math.abs(total - 100) >= 0.01 && ' (should be 100%)'}</span>
         </div>
       </fieldset>
+      <AddCropHint />
       <div className="mform-act"><button type="submit" className="primary" disabled={busy || total > 100.01}>Save mix</button>{saved && <span className="muted" role="status"> Saved.</span>}</div>
       <Err msg={err} />
     </form>

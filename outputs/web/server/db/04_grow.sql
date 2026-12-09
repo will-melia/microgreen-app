@@ -104,3 +104,43 @@ drop trigger if exists touch_updated_at on planting_guide;
 create trigger touch_updated_at before update on planting_guide for each row execute function touch_updated_at();
 drop trigger if exists touch_updated_at on user_crop_stats;
 create trigger touch_updated_at before update on user_crop_stats for each row execute function touch_updated_at();
+
+-- Automatic harvest (server/autoharvest.js): once a tray is older than the crop's days to harvest (planting_guide), whatever is still on
+-- the shelf is written down as harvested (automatic = true). Nobody weighed it, so its yield_g is NULL, "not weighed yet": such rows count as trays harvested but never towards yield averages. Typing the weight in makes it an ordinary harvest.
+alter table harvests alter column yield_g drop not null;
+-- A harvest pressed on the shelf without a weight also has yield_g NULL, but somebody did it, so it is not `automatic`. Only automatic rows
+-- are worked out again, taken over or undone by the app. (Rows from before this column: no weight meant automatic.)
+do $$ begin
+  if not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'harvests' and column_name = 'automatic') then
+    alter table harvests add column automatic boolean not null default false;
+    update harvests set automatic = true where yield_g is null;
+  end if;
+end $$;
+-- false = leave this planting on the shelf however old it gets (set when an automatic harvest is deleted, or by hand)
+alter table plantings add column if not exists auto_harvest boolean not null default true;
+
+-- The crops a user grows: what every crop dropdown offers. One row = growing it. When the table is first made, each user starts with the
+-- crops they already use somewhere; after that only the Crops page changes it (running the migration again never switches a crop back on).
+do $$ begin
+  if to_regclass('public.growing_crops') is null then
+    create table growing_crops (
+      user_id    uuid not null references users(id) on delete cascade,
+      crop_id    integer not null references crops(id) on delete cascade,
+      created_at timestamptz not null default now(),
+      primary key (user_id, crop_id)
+    );
+    if to_regclass('public.product_crops') is not null then          -- an existing database, not a fresh one
+      insert into growing_crops (user_id, crop_id)
+        select user_id, crop_id from plantings
+        union select user_id, crop_id from planting_guide
+        union select user_id, crop_id from product_crops
+        union select user_id, crop_id from recipe_lines where crop_id is not null
+        union select user_id, crop_id from seed_batches where crop_id is not null
+        union select user_id, crop_id from customer_rota where crop_id is not null
+        union select user_id, crop_id from experiments where crop_id is not null
+        union select user_id, mix_crop_id from mix_components
+        union select user_id, component_crop_id from mix_components
+        union select user_id, id from crops where user_id is not null;
+    end if;
+  end if;
+end $$;

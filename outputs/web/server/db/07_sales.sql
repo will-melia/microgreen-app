@@ -36,7 +36,7 @@ create table if not exists customers (
   postcode         text check (char_length(postcode) <= 12),
   delivery_notes   text check (char_length(delivery_notes) <= 1000),   -- gate code, drop-off point, who to ask for
   notes            text check (char_length(notes) <= 2000),
-  active           boolean not null default true,                      -- false = stopped buying; history is kept
+  active           boolean not null default true,                      -- false = paused or stopped buying; history is kept (see customer_pause)
   created_at       timestamptz not null default now(),
   updated_at       timestamptz not null default now(),
   unique (id, user_id),
@@ -182,6 +182,45 @@ create unique index if not exists orders_rota_day_once on orders (user_id, custo
 drop trigger if exists touch_updated_at on orders;
 create trigger touch_updated_at before update on orders for each row execute function touch_updated_at();
 create index if not exists orders_customer_idx on orders (user_id, customer_id, delivery_date desc);
+
+-- Pausing a customer (customers.active = false) takes their coming standing orders off: they are cancelled, and paused_status remembers what
+-- they were so switching the customer back on restores the ones still to come. Orders already invoiced or paid, and one-off orders, stay.
+alter table orders add column if not exists paused_status text check (paused_status in ('draft','confirmed'));
+create or replace function customer_pause() returns trigger language plpgsql as $$
+begin
+  if old.active and not new.active then
+    update orders o set paused_status = o.status, status = 'cancelled'
+     where o.customer_id = new.id and o.user_id = new.user_id and o.source = 'rota' and o.status in ('draft','confirmed')
+       and o.delivery_date >= current_date and o.invoice_ref is null
+       and not exists (select 1 from order_payments p where p.order_id = o.id and p.user_id = o.user_id);
+  elsif new.active and not old.active then
+    update orders set status = paused_status
+     where customer_id = new.id and user_id = new.user_id and paused_status is not null and delivery_date >= current_date;
+    update orders set paused_status = null where customer_id = new.id and user_id = new.user_id and paused_status is not null;
+  end if;
+  return new;
+end $$;
+drop trigger if exists customer_pause_trg on customers;
+create trigger customer_pause_trg after update of active on customers for each row execute function customer_pause();
+-- an order restored by hand is no longer waiting for its customer
+create or replace function orders_clear_paused() returns trigger language plpgsql as $$
+begin
+  if new.status <> 'cancelled' then new.paused_status := null; end if;
+  return new;
+end $$;
+drop trigger if exists orders_clear_paused_trg on orders;
+create trigger orders_clear_paused_trg before update on orders for each row execute function orders_clear_paused();
+
+-- One standing-order delivery the user deleted. rota_due() leaves that customer out on that day, so creating orders again, the packing
+-- list, the forecast and the week view all agree that it is not happening. The standing order itself is untouched.
+create table if not exists rota_skips (
+  user_id      uuid not null references users(id) on delete cascade,
+  customer_id  bigint not null,
+  rota_date    date not null,
+  created_at   timestamptz not null default now(),
+  primary key (user_id, customer_id, rota_date),
+  foreign key (customer_id, user_id) references customers (id, user_id) on delete cascade
+);
 
 create table if not exists order_lines (
   id             bigserial primary key,

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import Manage from './Manage.jsx'
 import { keys, useResource } from './data.jsx'
-import { Card, NONE, Status, day10, fmtDay, fmtShort, num } from './ui.jsx'
+import { Card, NONE, Status, day10, fmtDay, fmtShort, growingCrops, num } from './ui.jsx'
 
 // Trials: change one thing, grow trays side by side, and see which did better.
 const STATUS = [['planned', 'Planned'], ['running', 'Running'], ['finished', 'Finished'], ['abandoned', 'Abandoned']]
@@ -39,7 +39,7 @@ export default function Trials() {
         deleteMessage={(r) => `Delete the trial “${r.title}” and its trays? This cannot be undone.`}
         fields={[
           { key: 'title', label: 'Name', required: true, max: 120 }, { key: 'variable', label: 'What you are changing', required: true, max: 200 },
-          { key: 'crop_id', label: 'Crop', type: 'select', options: crops.map((c) => [c.id, c.name]) },
+          { key: 'crop_id', label: 'Crop', type: 'select', options: growingCrops(crops).map((c) => [c.id, c.name]), nameOf: (id) => cName.get(Number(id)) },
           { key: 'status', label: 'Status', type: 'select', options: STATUS, required: true, default: 'running' },
           { key: 'started_on', label: 'Started', type: 'date' }, { key: 'ended_on', label: 'Ended', type: 'date' },
           { key: 'hypothesis', label: 'What you expect', wide: true, max: 2000 }, { key: 'conclusion', label: 'What you learned', wide: true, max: 4000 },

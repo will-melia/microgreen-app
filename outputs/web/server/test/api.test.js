@@ -152,7 +152,9 @@ test('rota week view and generating orders from the rota (no price: draft, never
   ok(await call(u, 'POST', '/api/prices', { crop_id: radish, unit: 'punnet', unit_price: 3, valid_from: '2026-01-01' }), 201)
   ok(await call(u, 'POST', '/api/prices', { customer_id: shop, crop_id: radish, unit: 'punnet', unit_price: 2.5, valid_from: '2026-01-01' }), 201)
   for (const o of (await call(u, 'GET', '/api/orders?source=rota')).orders) ok(await call(u, 'DELETE', `/api/orders/${o.id}`))
-  const g2 = ok(await call(u, 'POST', '/api/orders/generate', { from: '2026-11-06', to: '2026-11-13' }), 201)
+  const none = ok(await call(u, 'POST', '/api/orders/generate', { from: '2026-11-06', to: '2026-11-13' }), 201)       // deleted deliveries stay deleted...
+  assert.equal(none.created, 0); assert.ok(none.skipped_deleted > 0)
+  const g2 = ok(await call(u, 'POST', '/api/orders/generate', { from: '2026-11-06', to: '2026-11-13', include_deleted: true }), 201)   // ...unless asked for
   assert.equal(g2.created, 4); assert.ok(g2.orders.every((o) => o.status === 'confirmed' && o.missing_prices.length === 0))
   const shopOrder = (await call(u, 'GET', `/api/orders?customer_id=${shop}&from=2026-11-06&to=2026-11-06`)).orders[0]
   close(shopOrder.total, 15)                                                                                            // 6 x 2.50: the shop's own price

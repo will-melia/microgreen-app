@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useResource, write } from './data.jsx'
-import { Card, Err, Status, useAction } from './ui.jsx'
+import { Card, Err, Status, useAction, useMore } from './ui.jsx'
 
 // A list with an add form, inline edit and delete, driven by a description of the fields. Used for customers, prices, the rota,
 // cost items, purchases, recipes, equipment and overheads. Data comes from the shared cache (so it is on screen instantly) and
@@ -10,6 +10,7 @@ import { Card, Err, Status, useAction } from './ui.jsx'
 //   must: may be left blank when adding (the database fills it in) but not when editing;
 //   nameOf(value) => label for a chosen option that is no longer offered (a retired product, say)
 //   fields: [{ key, label, type: text|number|date|select|checkbox|textarea, options: [[value, label]], required, step, wide, hint, edit: false }]
+//   pageSize: show this many rows, with a button to load as many again; sort(a, b): an order other than the server's
 //   columns: [{ key, label, render?(row), right? }]
 
 const shownIn = (form) => (f) => !f.when || f.when(form)
@@ -44,12 +45,16 @@ function FormFields({ fields, form, setForm, editing }) {
   ))
 }
 
-export default function Manage({ title, path, listPath = path, listKey = 'items', fields, columns, refresh = [], empty, intro, noun = 'row', canDelete = true, canEdit = true, extraActions, filter, aside, addLabel, deleteMessage }) {
+export default function Manage({ title, path, listPath = path, listKey = 'items', fields, columns, refresh = [], empty, intro, noun = 'row', canAdd = true, canDelete = true, canEdit = true, extraActions, filter, aside, addLabel, deleteMessage, pageSize, sort }) {
   const res = useResource(listPath)
   const [mode, setMode] = useState(null)               // null | 'new' | row id
   const [form, setForm] = useState(() => blankOf(fields))
   const [run, busy, err, setErr] = useAction()
-  const rows = useMemo(() => (res.data?.[listKey] ?? []).filter((r) => (filter ? filter(r) : true)), [res.data, listKey, filter])
+  const rows = useMemo(() => {
+    const out = (res.data?.[listKey] ?? []).filter((r) => (filter ? filter(r) : true))
+    return sort ? out.sort(sort) : out
+  }, [res.data, listKey, filter, sort])
+  const [shown, more] = useMore(rows, pageSize)
   const reload = [path, listPath, ...refresh]
 
   const open = (row) => {
@@ -92,7 +97,7 @@ export default function Manage({ title, path, listPath = path, listKey = 'items'
   )
 
   return (
-    <Card id={`m-${path}`} title={title} aside={<>{aside}{mode !== 'new' && <button type="button" className="primary" onClick={() => open(null)}>{addLabel ?? `Add ${noun}`}</button>}</>}>
+    <Card id={`m-${path}`} title={title} aside={<>{aside}{canAdd && mode !== 'new' && <button type="button" className="primary" onClick={() => open(null)}>{addLabel ?? `Add ${noun}`}</button>}</>}>
       {intro && <p className="lede">{intro}</p>}
       {mode === 'new' && formEl}
       <Err msg={err} />
@@ -100,7 +105,7 @@ export default function Manage({ title, path, listPath = path, listKey = 'items'
       {rows.length > 0 && (
         <div className="scroll"><table className="tbl">
           <thead><tr>{columns.map((c) => <th key={c.key} className={c.right ? 'r' : ''}>{c.label}</th>)}<th /></tr></thead>
-          <tbody>{rows.map((r) => (mode === r.id ? (
+          <tbody>{shown.map((r) => (mode === r.id ? (
             <tr key={r.id}><td colSpan={columns.length + 1}>{formEl}</td></tr>
           ) : (
             <tr key={r.id}>
@@ -114,6 +119,7 @@ export default function Manage({ title, path, listPath = path, listKey = 'items'
           )))}</tbody>
         </table></div>
       )}
+      {more}
     </Card>
   )
 }

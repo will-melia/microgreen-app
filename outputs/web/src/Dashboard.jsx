@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from './auth.jsx'
-import { useResource } from './data.jsx'
+import { bySowing, useResource } from './data.jsx'
 import './Dashboard.css'
 
 // ---------------------------------------------------------------- dates (ISO 'YYYY-MM-DD' strings, UTC, same as the server)
@@ -209,8 +209,8 @@ function StatsPanel({ f }) {
         <div className="stat-grid">
           <Stat label="Week sales" value={gbp(wk.sales)} sub={sub.w} />
           <Stat label="Month sales" value={gbp(mo.revenue)} sub={sub.m} />
-          <Stat label="Week cost" value={gbp(wk.cost)} sub={sub.w} />
-          <Stat label="Month cost" value={gbp(mo.costs.total)} sub={sub.m} />
+          <Stat label="Week cost" value={gbp(wk.cost)} sub={sub.w} kind="cost" />
+          <Stat label="Month cost" value={gbp(mo.costs.total)} sub={sub.m} kind="cost" />
           <Stat label="Week profit" value={gbp(wk.profit)} sub={sub.w} tone={tone(wk.profit)} kind="hl" />
           <Stat label="Month profit" value={gbp(mo.profit)} sub={sub.m} tone={tone(mo.profit)} kind="hl" />
         </div>
@@ -348,7 +348,7 @@ function Orders() {
 function Planted() {
   const s = useApi('/api/plantings')
   const monday = mondayOf(isoToday())
-  const rows = (s.data?.plantings ?? []).filter((p) => day10(p.sown_on) >= monday).sort((a, b) => day10(a.sown_on).localeCompare(day10(b.sown_on)) || a.crop_name.localeCompare(b.crop_name))
+  const rows = bySowing((s.data?.plantings ?? []).filter((p) => day10(p.sown_on) >= monday)).sort((a, b) => day10(a.sown_on).localeCompare(day10(b.sown_on)) || a.crop_name.localeCompare(b.crop_name))
   const trays = rows.reduce((a, p) => a + p.trays, 0)
   return (
     <Card id="planted-h" className="planted" title="Planted this week"
@@ -357,11 +357,11 @@ function Planted() {
       {rows.length > 0 && (
         <ul className="tiles">
           {rows.map((p) => (
-            <li key={p.id} className="tile">
+            <li key={p.key} className="tile">
               <div className="tile-t">{p.crop_name}</div>
               <div className="tile-n mono">{p.trays}<small>{p.trays === 1 ? ' tray' : ' trays'}</small></div>
               <div className="tile-s">Sown {fmtDay(p.sown_on)}</div>
-              <div className="tile-s">{p.expected_harvest_on ? `Harvest ~${fmtDay(p.expected_harvest_on)}` : 'No days-to-harvest set'}</div>
+              <div className="tile-s">{p.expected_harvest_on ? `Harvest ~${fmtDay(p.expected_harvest_on)}` : <Link to="/settings#crops">Set days to harvest</Link>}</div>
             </li>
           ))}
         </ul>
@@ -386,7 +386,7 @@ function Harvested() {
           <tbody>{rows.map((h) => (
             <tr key={h.id}>
               <td>{fmtDay(h.harvested_on)}</td><td className="cust">{h.crop_name}</td>
-              <td className="r mono">{h.trays}</td><td className="r mono">{num(h.yield_g)} g</td><td className="r mono">{num(h.yield_g_per_tray)} g</td>
+              <td className="r mono">{h.trays}</td><td className="r mono">{h.yield_g == null ? 'not weighed' : `${num(h.yield_g)} g`}</td><td className="r mono">{h.yield_g == null ? '—' : `${num(h.yield_g_per_tray)} g`}</td>
             </tr>
           ))}</tbody>
         </table></div>

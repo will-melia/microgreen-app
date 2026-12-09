@@ -1,5 +1,7 @@
 import { Fragment, useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import RecordPayment from './RecordPayment.jsx'
+import StandingOrderForm from './StandingOrder.jsx'
 import { keys, useResource, write } from './data.jsx'
 import { Card, CostCell, NONE, Err, PageHead, Seg, Status, addDays, day10, fmtDay, fmtShort, gbp, isoToday, mondayOf, num, useAction } from './ui.jsx'
 
@@ -7,6 +9,11 @@ import { Card, CostCell, NONE, Err, PageHead, Seg, Status, addDays, day10, fmtDa
 // (order_lines.unit_cost), so profit here never moves when prices or recipes change later.
 const REFRESH = ['/api/orders', '/api/packing', '/api/sales', '/api/forecast', '/api/receivables', '/api/customers', '/api/profit', '/api/rota', '/api/reminders', 'dash:']
 const STATUS = { draft: ['Draft', 'wait'], confirmed: ['Confirmed', 'ok'], delivered: ['Delivered', 'done'], cancelled: ['Cancelled', 'off'] }
+const removeOrder = (o) => write(`/api/orders/${o.id}`, { method: 'DELETE' }, REFRESH)
+/** What the pop-up asks before an order is deleted. */
+const deleteText = (o) => [`Delete this order for ${o.customer_name}, ${fmtDay(o.delivery_date)}${o.payments.length ? ', and its payments' : ''}? This cannot be undone.`,
+  o.source === 'rota' && 'Only this delivery goes. Their standing order carries on as normal after it.',
+  o.invoice_ref && `It has invoice number ${o.invoice_ref}. To keep your invoice records complete, use “Cancel order” instead.`].filter(Boolean).join('\n\n')
 const blankLine = () => ({ product_id: '', qty_ordered: '', unit_price: '' })
 
 // the price this customer would be charged, shown in the price box until a price is typed: their own price, else the default
@@ -61,8 +68,12 @@ function LineRows({ lines, setLines, products, customerId, delivered = false }) 
   )
 }
 
-function NewOrder({ customers, products, onDone, onCancel }) {
-  const [f, setF] = useState({ customer_id: '', delivery_date: addDays(isoToday(), 1), delivery_charge: '', notes: '', lines: [blankLine()] })
+// An order is never delivered before it was placed, so bringing the delivery date back takes the order date with it.
+const withDelivery = (f, delivery_date) => ({ ...f, delivery_date, order_date: delivery_date && f.order_date > delivery_date ? delivery_date : f.order_date })
+
+function NewOrder({ customers, products, onDone, onStanding, onCancel }) {
+  const [kind, setKind] = useState('once')
+  const [f, setF] = useState({ customer_id: '', order_date: isoToday(), delivery_date: addDays(isoToday(), 1), delivery_charge: '', notes: '', lines: [blankLine()] })
   const [run, busy, err] = useAction()
   const submit = (e) => {
     e.preventDefault()
@@ -73,7 +84,8 @@ function NewOrder({ customers, products, onDone, onCancel }) {
   }
   const ready = customers.some((c) => c.active) && products.some((p) => p.active)
   return (
-    <Card id="new-order-h" title="New order" aside={<button type="button" onClick={onCancel}>Cancel</button>}>
+    <Card id="new-order-h" title="New order" aside={<div className="filters"><Seg label="Kind of order" value={kind} onChange={setKind} options={[['once', 'One-off'], ['standing', 'Standing order']]} /><button type="button" onClick={onCancel}>Cancel</button></div>}>
+      {kind === 'standing' ? <StandingOrderForm onDone={onStanding} /> : <>
       {!ready && <p className="foot warn">To take an order you need at least one <Link to="/customers">customer</Link> and one <Link to="/products">product</Link>.</p>}
       <form className="mform" onSubmit={submit}>
         <label>Customer
@@ -82,7 +94,8 @@ function NewOrder({ customers, products, onDone, onCancel }) {
             {customers.filter((c) => c.active).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </label>
-        <label>Delivery date<input type="date" required value={f.delivery_date} onChange={(e) => setF({ ...f, delivery_date: e.target.value })} /></label>
+        <label>Order date<input type="date" required max={f.delivery_date} value={f.order_date} onChange={(e) => setF({ ...f, order_date: e.target.value })} /></label>
+        <label>Delivery date<input type="date" required value={f.delivery_date} onChange={(e) => setF(withDelivery(f, e.target.value))} /></label>
         <label>Delivery charge<input type="number" min="0" step="0.01" value={f.delivery_charge} onChange={(e) => setF({ ...f, delivery_charge: e.target.value })} placeholder="0" /></label>
         <label className="wide">Notes (printed on the packing list and delivery note)<input maxLength={2000} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></label>
         <LineRows lines={f.lines} setLines={(lines) => setF({ ...f, lines })} products={products} customerId={f.customer_id} />
@@ -90,6 +103,7 @@ function NewOrder({ customers, products, onDone, onCancel }) {
       </form>
       <p className="foot">Leave the price blank to use this customer’s price for the product, then its default price. Need a box with a different mix of greens? <Link to="/products">Add it under Products</Link> first.</p>
       <Err msg={err} />
+      </>}
     </Card>
   )
 }
@@ -97,7 +111,7 @@ function NewOrder({ customers, products, onDone, onCancel }) {
 function EditOrder({ o, products, onDone }) {
   const delivered = o.status === 'delivered'
   const [f, setF] = useState({
-    delivery_date: o.delivery_date, delivery_charge: o.delivery_charge || '', invoice_ref: o.invoice_ref ?? '', notes: o.notes ?? '',
+    order_date: o.order_date, delivery_date: o.delivery_date, delivery_charge: o.delivery_charge || '', invoice_ref: o.invoice_ref ?? '', notes: o.notes ?? '',
     lines: o.lines.map((l) => ({ id: l.id, name: l.name ?? l.crop_name, product_id: l.product_id, qty_ordered: l.qty_ordered, unit_price: l.unit_price, qty_delivered: l.qty_delivered ?? l.qty_ordered, qty_returned: l.qty_returned || '' })),
   })
   const [run, busy, err] = useAction()
@@ -113,7 +127,9 @@ function EditOrder({ o, products, onDone }) {
   }
   return (
     <form className="mform" onSubmit={save}>
-      <label>Delivery date<input type="date" required value={f.delivery_date} onChange={(e) => setF({ ...f, delivery_date: e.target.value })} /></label>
+      {o.source === 'rota' && <p className="foot wide-all">This changes only the delivery on {fmtDay(o.delivery_date)}. Their standing order stays the same.</p>}
+      <label>Order date<input type="date" required max={f.delivery_date} value={f.order_date} onChange={(e) => setF({ ...f, order_date: e.target.value })} /></label>
+      <label>Delivery date<input type="date" required value={f.delivery_date} onChange={(e) => setF(withDelivery(f, e.target.value))} /></label>
       <label>Delivery charge<input type="number" min="0" step="0.01" placeholder="0" value={f.delivery_charge} onChange={(e) => setF({ ...f, delivery_charge: e.target.value })} /></label>
       <label>Invoice number<input maxLength={40} placeholder="given when invoiced" value={f.invoice_ref} onChange={(e) => setF({ ...f, invoice_ref: e.target.value })} /></label>
       <label className="wide">Notes (printed on the packing list and delivery note)<input maxLength={2000} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></label>
@@ -138,10 +154,10 @@ function PaymentForm({ o }) {
   )
 }
 
-function Detail({ o, products }) {
+function Detail({ o, products, edit = false }) {
   const navigate = useNavigate()
   const [run, busy, err] = useAction()
-  const [editing, setEditing] = useState(false)
+  const [editing, setEditing] = useState(edit)
   const [dropped, setDropped] = useState(null)       // null = not delivering; else { lineId: { delivered, returned } }
   const act = (fn) => () => run(fn)
   const patch = (body) => act(() => write(`/api/orders/${o.id}`, { method: 'PATCH', body }, REFRESH))
@@ -165,7 +181,7 @@ function Detail({ o, products }) {
   if (editing) return <div className="detail"><EditOrder o={o} products={products} onDone={() => setEditing(false)} /></div>
   return (
     <div className="detail">
-      {(o.notes || o.invoice_ref) && <p className="foot detail-note">{o.invoice_ref && <>Invoice <b>{o.invoice_ref}</b>{o.invoiced_on && ` · ${fmtShort(o.invoiced_on)}`}{o.notes && ' · '}</>}{o.notes}</p>}
+      <p className="foot detail-note">Ordered {fmtShort(o.order_date)}{(o.invoice_ref || o.notes) && ' · '}{o.invoice_ref && <>Invoice <b>{o.invoice_ref}</b>{o.invoiced_on && ` · ${fmtShort(o.invoiced_on)}`}{o.notes && ' · '}</>}{o.notes}</p>
       {o.status === 'draft' && free > 0 && <p className="foot warn">{free} {free === 1 ? 'line has' : 'lines have'} no price. Press Edit order and type {free === 1 ? 'it' : 'them'} in before confirming.</p>}
       <div className="scroll"><table className="tbl small">
         <thead><tr><th>Product</th><th className="r">Ordered</th><th className="r">Sold</th><th className="r">Price</th><th className="r">Revenue</th><th className="r" title="Cost per unit, written down when the line was added">Unit cost (logged)</th><th className="r">Cost</th><th className="r">Profit</th></tr></thead>
@@ -219,7 +235,7 @@ function Detail({ o, products }) {
             {open && <button type="button" disabled={busy} onClick={act(() => write(`/api/orders/${o.id}/log-costs`, { body: { recost: true } }, REFRESH))} title="Re-price every line at today’s costs. Only possible until delivery.">Re-log costs at today’s prices</button>}
             {o.unpriced_lines > 0 && <button type="button" disabled={busy} onClick={act(() => write(`/api/orders/${o.id}/log-costs`, { body: {} }, REFRESH))}>Log missing costs</button>}
             {open && <button type="button" disabled={busy} onClick={patch({ status: 'cancelled' })}>Cancel order</button>}
-            <button type="button" className="danger" disabled={busy} onClick={() => confirm(`Delete this order for ${o.customer_name}${o.payments.length ? ' and its payments' : ''}? This cannot be undone.${o.invoice_ref ? `\n\nIt has invoice number ${o.invoice_ref}. To keep your invoice records complete, use “Cancel order” instead.` : ''}${o.source === 'rota' && open ? '\n\nTo skip one standing-order delivery, use “Cancel order” instead: a deleted one is created again next time.' : ''}`) && run(() => write(`/api/orders/${o.id}`, { method: 'DELETE' }, REFRESH))}>Delete</button>
+            <button type="button" className="danger" disabled={busy} onClick={() => confirm(deleteText(o)) && run(() => removeOrder(o))}>Delete</button>
           </>}
           <Err msg={err} />
         </div>
@@ -236,7 +252,7 @@ export default function Orders() {
   const [period, setPeriod] = useState('week')
   const [customer, setCustomer] = useState('')
   const [q, setQ] = useState('')
-  const [openId, setOpenId] = useState(null)
+  const [open, setOpen] = useState(null)               // the order shown in full: { id, edit }
   const [adding, setAdding] = useState(false)
   const [run, busy, err] = useAction()
   const today = isoToday()
@@ -245,7 +261,11 @@ export default function Orders() {
   const customers = customersR.data?.items ?? NONE
   const products = productsR.data?.items ?? NONE
 
-  const [from, to] = period === 'week' ? [monday, addDays(monday, 6)] : period === 'next' ? [today, addDays(today, 13)] : period === '30' ? [addDays(today, -30), '9999'] : period === '90' ? [addDays(today, -90), '9999'] : ['0', '9999']
+  const [params, setParams] = useSearchParams()         // ?pay=<customer id> opens the payment form for them, ?pay= for anyone
+  const paying = params.get('pay')
+  const setPaying = (v) => setParams(v == null ? {} : { pay: v }, { replace: true })
+
+  const [from, to] = period === 'week' ? [monday, addDays(monday, 6)] : period === 'nextweek' ? [addDays(monday, 7), addDays(monday, 13)] : period === 'next' ? [today, addDays(today, 13)] : period === '30' ? [addDays(today, -30), '9999'] : period === '90' ? [addDays(today, -90), '9999'] : ['0', '9999']
   const shown = useMemo(() => orders.filter((o) => {
     if (o.delivery_date < from || o.delivery_date > to) return false
     if (status === 'unpaid' ? !(o.balance_owed > 0.004) : status !== 'all' && o.status !== status) return false
@@ -255,7 +275,33 @@ export default function Orders() {
   }), [orders, from, to, status, customer, q])
   const live = shown.filter((o) => o.status === 'confirmed' || o.status === 'delivered')
   const sum = (k) => live.reduce((a, o) => a + o[k], 0)
-  const days = [...new Set(shown.map((o) => o.delivery_date))].sort((a, b) => (period === 'next' ? a.localeCompare(b) : b.localeCompare(a)))
+  // standing orders due in these days that are not orders yet: shown so one delivery can be changed or left out before it is made
+  const rotaWeek = (n, on) => (on ? `/api/rota/week?start=${addDays(monday, 7 * n)}` : null)
+  const w0 = useResource(rotaWeek(0, period === 'week' || period === 'next')).data
+  const w1 = useResource(rotaWeek(1, period === 'nextweek' || period === 'next')).data
+  const w2 = useResource(rotaWeek(2, period === 'next')).data
+  const coming = useMemo(() => {
+    if (status !== 'all') return []
+    const by = new Map()
+    for (const d of [w0, w1, w2].flatMap((w) => w?.days ?? [])) {
+      if (d.date < today || d.date < from || d.date > to) continue
+      for (const l of d.lines) {
+        if (l.has_order || (customer && String(l.customer_id) !== customer)) continue
+        const key = `${d.date}|${l.customer_id}`
+        const g = by.get(key) ?? { key, date: d.date, customer_id: l.customer_id, customer_name: l.customer_name, items: [] }
+        g.items.push(`${l.name} ×${l.qty}`)
+        by.set(key, g)
+      }
+    }
+    return [...by.values()].filter((g) => !q || `${g.customer_name} ${g.items.join(' ')}`.toLowerCase().includes(q.toLowerCase()))
+  }, [w0, w1, w2, from, to, today, status, customer, q])
+  const editComing = (g) => run(async () => {           // make just this one into an order, and open it to edit
+    const r = await write('/api/orders/generate', { body: { from: g.date, to: g.date, customer_id: g.customer_id } }, REFRESH)
+    if (r.orders[0]) setOpen({ id: r.orders[0].id, edit: true })
+  })
+  const skipComing = (g) => confirm(`Leave out ${g.customer_name}’s standing order on ${fmtDay(g.date)}?\n\nOnly this delivery goes. Their standing order carries on as normal after it.`)
+    && run(() => write('/api/rota/skip', { body: { customer_id: g.customer_id, date: g.date } }, REFRESH))
+  const days = [...new Set([...shown.map((o) => o.delivery_date), ...coming.map((g) => g.date)])].sort((a, b) => (period === 'next' || period === 'nextweek' ? a.localeCompare(b) : b.localeCompare(a)))
   const counts = { all: orders.length, draft: orders.filter((o) => o.status === 'draft').length, confirmed: orders.filter((o) => o.status === 'confirmed').length, delivered: orders.filter((o) => o.status === 'delivered').length, unpaid: orders.filter((o) => o.balance_owed > 0.004).length }
   const [note, setNote] = useState(null)
   const backfill = () => run(async () => {
@@ -263,30 +309,48 @@ export default function Orders() {
     setNote(`${r.lines_costed} of ${r.lines_checked} order lines and ${r.trays_costed} of ${r.trays_checked} trays got a cost, using the prices of their own day. Anything still missing needs a recipe, price or harvest first.`)
   })
   const unpricedAll = orders.reduce((a, o) => a + (o.status === 'cancelled' ? 0 : o.unpriced_lines), 0)
+  const [range, setRange] = useState(null)             // null = closed; else the delivery dates to create standing orders for
   const generate = () => run(async () => {
-    const r = await write('/api/orders/generate', { body: { from: today, to: addDays(today, 13) } }, REFRESH)
+    const r = await write('/api/orders/generate', { body: range }, REFRESH)
+    const span = `between ${fmtDay(range.from)} and ${fmtDay(range.to)}`
     const drafts = r.orders.filter((o) => o.status === 'draft').length
     setNote(r.created === 0
-      ? (r.skipped_existing ? `Nothing new: the ${r.skipped_existing} standing ${r.skipped_existing === 1 ? 'order' : 'orders'} due in the next 14 days already exist.` : 'No standing orders are due in the next 14 days. Set them up under Customers, Standing orders.')
-      : `Created ${r.created} ${r.created === 1 ? 'order' : 'orders'} for the next 14 days${r.skipped_existing ? ` (${r.skipped_existing} already existed)` : ''}.${drafts ? ` ${drafts} ${drafts === 1 ? 'is a draft' : 'are drafts'} because a product has no price yet.` : ''}`)
-    if (r.created) setPeriod('next')
+      ? (r.skipped_existing ? `Nothing new: the ${r.skipped_existing} standing ${r.skipped_existing === 1 ? 'order' : 'orders'} due ${span} already ${r.skipped_existing === 1 ? 'exists' : 'exist'}.` : `No standing orders are due ${span}. To add one, press New order and choose Standing order.`)
+      : `Created ${r.created} ${r.created === 1 ? 'order' : 'orders'} for deliveries ${span}${r.skipped_existing ? ` (${r.skipped_existing} already existed)` : ''}.${drafts ? ` ${drafts} ${drafts === 1 ? 'is a draft' : 'are drafts'} because a product has no price yet.` : ''}`)
+    if (r.skipped_deleted) setNote((t) => `${t} ${r.skipped_deleted} you deleted ${r.skipped_deleted === 1 ? 'was' : 'were'} left out.`)
+    if (r.created) { setStatus('all'); setCustomer(''); setQ(''); setPeriod(range.from >= today && range.to <= addDays(today, 13) ? 'next' : 'all') }
+    setRange(null)
   })
   const added = (o) => {                      // show the new order straight away, whichever filter was on
     setAdding(false); setStatus('all'); setCustomer(''); setQ('')
-    setPeriod(o.delivery_date >= monday && o.delivery_date <= addDays(monday, 6) ? 'week' : o.delivery_date >= today && o.delivery_date <= addDays(today, 13) ? 'next' : 'all')
-    setOpenId(o.id)
+    setPeriod(o.delivery_date >= monday && o.delivery_date <= addDays(monday, 6) ? 'week' : o.delivery_date >= addDays(monday, 7) && o.delivery_date <= addDays(monday, 13) ? 'nextweek' : o.delivery_date >= today && o.delivery_date <= addDays(today, 13) ? 'next' : 'all')
+    setOpen({ id: o.id })
   }
 
   return (
     <div className="dash">
       <PageHead title="Orders" sub="Every order, what it cost, and whether it has been paid.">
         {unpricedAll > 0 && <button type="button" onClick={backfill} disabled={busy} title="Writes a cost on every order line that has none yet, using the prices that applied on its own delivery day. Lines that already have a cost are never touched.">Log missing costs ({unpricedAll})</button>}
-        <button type="button" onClick={generate} disabled={busy} title="Creates the orders due from your standing orders for the next 14 days. Safe to repeat.">Create from standing orders</button>
+        <button type="button" onClick={() => { setNote(null); setPaying(paying == null ? '' : null) }} aria-expanded={paying != null}>Record payment</button>
+        <button type="button" onClick={() => { setNote(null); setRange(range ? null : { from: today, to: addDays(today, 13), include_deleted: false }) }} aria-expanded={!!range} title="Creates the orders due from your standing orders, for the dates you choose. Safe to repeat.">Create from standing orders</button>
         <button type="button" className="primary" onClick={() => setAdding(true)}>New order</button>
       </PageHead>
       <Err msg={err} />
       {note && <p className="foot" role="status">{note}</p>}
-      {adding && <NewOrder customers={customers} products={products} onDone={added} onCancel={() => setAdding(false)} />}
+      {paying != null && <RecordPayment key={paying} customerId={paying} onCancel={() => setPaying(null)} onDone={(msg) => { setPaying(null); setNote(msg) }} />}
+      {adding && <NewOrder customers={customers} products={products} onDone={added} onCancel={() => setAdding(false)}
+        onStanding={(msg) => { setAdding(false); setNote(`${msg} Press “Create from standing orders” to turn it into orders.`) }} />}
+      {range && (
+        <Card id="gen-h" title="Create orders from your standing orders" aside={<button type="button" onClick={() => setRange(null)}>Cancel</button>}>
+          <form className="mform" onSubmit={(e) => { e.preventDefault(); generate() }}>
+            <label>Deliveries from<input type="date" required value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} /></label>
+            <label>To<input type="date" required min={range.from} value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} /></label>
+            <label className="inline"><input type="checkbox" checked={range.include_deleted} onChange={(e) => setRange({ ...range, include_deleted: e.target.checked })} />Bring back deliveries I deleted</label>
+            <div className="mform-act"><button type="submit" className="primary" disabled={busy}>Create orders</button></div>
+          </form>
+          <p className="foot">Up to 62 days at a time. Orders that already exist are left alone. See or change your standing orders under <Link to="/customers?tab=rota">Customers, Standing orders</Link>.</p>
+        </Card>
+      )}
 
       <div className="stat-grid four">
         <div className="stat"><div className="stat-l">Orders</div><div className="stat-v">{live.length}</div><div className="stat-s mono">confirmed + delivered in view</div></div>
@@ -298,30 +362,46 @@ export default function Orders() {
       <Card id="orders-list-h" title="All orders"
         aside={<div className="filters">
           <Seg label="Status" value={status} onChange={setStatus} options={[['all', `All ${counts.all}`], ['draft', `Draft ${counts.draft}`], ['confirmed', `Confirmed ${counts.confirmed}`], ['delivered', `Delivered ${counts.delivered}`], ['unpaid', `Unpaid ${counts.unpaid}`]]} />
-          <Seg label="Period" value={period} onChange={setPeriod} options={[['week', 'This week'], ['next', 'Next 14 days'], ['30', '30 days'], ['90', '90 days'], ['all', 'All']]} />
+          <Seg label="Period" value={period} onChange={setPeriod} options={[['week', 'This week'], ['nextweek', 'Next week'], ['next', 'Next 14 days'], ['30', '30 days'], ['90', '90 days'], ['all', 'All']]} />
           <select aria-label="Customer" value={customer} onChange={(e) => setCustomer(e.target.value)}><option value="">All customers</option>{customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
           <input type="search" placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search orders" />
         </div>}>
-        <Status res={ordersR} empty={ordersR.data && shown.length === 0} emptyText={orders.length ? 'No orders match these filters.' : <>No orders yet. Add a customer under <Link to="/customers">Customers</Link>, then create an order.</>} />
-        {shown.length > 0 && (
+        <Status res={ordersR} empty={ordersR.data && shown.length === 0 && coming.length === 0} emptyText={orders.length ? 'No orders match these filters.' : <>No orders yet. Add a customer under <Link to="/customers">Customers</Link>, then create an order.</>} />
+        {days.length > 0 && (
           <div className="scroll"><table className="tbl orders-t">
-            <thead><tr><th>Customer</th><th>Order</th><th>Status</th><th className="r">Value</th><th className="r">Cost</th><th className="r">Profit</th><th className="r">Owed</th></tr></thead>
+            <thead><tr><th>Customer</th><th>Order</th><th>Status</th><th className="r">Value</th><th className="r">Cost</th><th className="r">Profit</th><th className="r">Owed</th><th /></tr></thead>
             {days.map((d) => (
               <tbody key={d}>
-                <tr className={`daystrip${d === today ? ' today' : ''}`}><th colSpan={7} scope="colgroup">{d === today ? `Today · ${fmtDay(d)}` : fmtDay(d)}</th></tr>
+                <tr className={`daystrip${d === today ? ' today' : ''}`}><th colSpan={8} scope="colgroup">{d === today ? `Today · ${fmtDay(d)}` : fmtDay(d)}</th></tr>
                 {shown.filter((o) => o.delivery_date === d).map((o) => (
                   <Fragment key={o.id}>
-                    <tr className={`clickrow${openId === o.id ? ' open' : ''}${o.status === 'cancelled' ? ' cancelled' : ''}`} onClick={() => setOpenId(openId === o.id ? null : o.id)}>
-                      <td className="cust"><button type="button" className="plain rowbtn" aria-expanded={openId === o.id}>{o.customer_name}</button></td>
+                    <tr className={`clickrow${open?.id === o.id ? ' open' : ''}${o.status === 'cancelled' ? ' cancelled' : ''}`} onClick={() => setOpen(open?.id === o.id ? null : { id: o.id })}>
+                      <td className="cust"><button type="button" className="plain rowbtn" aria-expanded={open?.id === o.id}>{o.customer_name}</button></td>
                       <td className="items">{(o.lines ?? []).map((l) => `${l.name ?? l.crop_name} ×${l.qty_ordered}`).join(', ') || '—'}</td>
                       <td><span className={`chip s-${STATUS[o.status][1]}`}>{STATUS[o.status][0]}</span>{o.source === 'rota' && <span className="chip-sub">standing</span>}</td>
                       <td className="r mono">{gbp(o.total)}</td>
                       <td className="r mono">{o.unpriced_lines > 0 ? <span className="chip wait">No cost</span> : gbp(o.cost)}</td>
                       <td className={`r mono${o.profit < 0 ? ' neg' : ''}`}>{o.status === 'cancelled' || o.status === 'draft' ? '—' : gbp(o.profit)}</td>
                       <td className="r mono">{o.balance_owed > 0.004 ? gbp(o.balance_owed) : '—'}</td>
+                      <td className="r act" onClick={(e) => e.stopPropagation()}>
+                        {o.status !== 'cancelled' && <button type="button" className="plain linkbtn" aria-label={`Edit ${o.customer_name}, ${fmtDay(d)}`} onClick={() => setOpen({ id: o.id, edit: true })}>Edit</button>}
+                        <button type="button" className="plain linkbtn danger" disabled={busy} aria-label={`Delete ${o.customer_name}, ${fmtDay(d)}`} onClick={() => confirm(deleteText(o)) && run(() => removeOrder(o))}>Delete</button>
+                      </td>
                     </tr>
-                    {openId === o.id && <tr className="detailrow"><td colSpan={7}><Detail o={o} products={products} /></td></tr>}
+                    {open?.id === o.id && <tr className="detailrow"><td colSpan={8}><Detail key={open.edit ? 'edit' : 'view'} edit={open.edit} o={o} products={products} /></td></tr>}
                   </Fragment>
+                ))}
+                {coming.filter((g) => g.date === d).map((g) => (
+                  <tr key={g.key} className="coming">
+                    <td className="cust">{g.customer_name}</td>
+                    <td className="items">{g.items.join(', ')}</td>
+                    <td><span className="chip s-wait">Not created</span><span className="chip-sub">standing</span></td>
+                    <td className="r">—</td><td className="r">—</td><td className="r">—</td><td className="r">—</td>
+                    <td className="r act">
+                      <button type="button" className="plain linkbtn" disabled={busy} aria-label={`Edit ${g.customer_name}, ${fmtDay(d)}`} onClick={() => editComing(g)}>Edit</button>
+                      <button type="button" className="plain linkbtn danger" disabled={busy} aria-label={`Delete ${g.customer_name}, ${fmtDay(d)}`} onClick={() => skipComing(g)}>Delete</button>
+                    </td>
+                  </tr>
                 ))}
               </tbody>
             ))}

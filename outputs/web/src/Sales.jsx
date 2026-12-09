@@ -99,12 +99,13 @@ function Owed() {
         <div className="scroll"><table className="tbl">
           <thead><tr><th>Customer</th><th>Delivered</th><th>Due</th><th className="r">Owed</th></tr></thead>
           <tbody>{items.slice(0, 12).map((r) => (
-            <tr key={r.id}><td className="cust"><Link to="/orders">{r.customer_name}</Link></td><td>{fmtShort(r.delivery_date)}</td>
+            <tr key={r.id}><td className="cust"><Link to={`/orders?pay=${r.customer_id}`} title="Record a payment">{r.customer_name}</Link></td><td>{fmtShort(r.delivery_date)}</td>
               <td>{fmtShort(r.due_on)}{r.days_overdue > 0 && <span className="pill warn" style={{ marginLeft: 8 }}>{r.days_overdue} days late</span>}</td>
               <td className="r mono">{gbp(r.balance_owed)}</td></tr>
           ))}</tbody>
         </table></div>
       )}
+      {items.length > 0 && <p className="foot">Been paid? Press the customer’s name to log it.</p>}
       {items.length > 12 && <p className="foot">{items.length - 12} more on the Orders page (filter: Unpaid).</p>}
     </Card>
   )

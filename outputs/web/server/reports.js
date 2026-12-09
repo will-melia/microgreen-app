@@ -3,6 +3,7 @@ import { scoped } from './auth/middleware.js'
 import { HttpError } from './auth/validate.js'
 import { date, int } from './input.js'
 import { loadSettings } from './settings.js'
+import { harvestDue } from './autoharvest.js'
 
 // Read-only reports built from the other tables: profit, forecast, reminders, weekly rota, receivables. All per user (req.db).
 export const router = Router()
@@ -63,13 +64,14 @@ export async function profit(db, userId, from, to) {
        select planting_id, discarded_on, trays, 'discarded' from discards where user_id = $1 and discarded_on between $2::date and $3::date
      ), lines as (
        select e.kind, e.trays, p.crop_id, r.item_id,
-              case when r.from_planting_guide then coalesce(p.seed_g_per_tray, g.seed_g_per_tray) else r.qty_per_tray end as qty,
+              case when r.from_planting_guide then coalesce(p.seed_g_per_tray, sb.seed_g_per_tray, g.seed_g_per_tray) else r.qty_per_tray end as qty,
               item_unit_cost_asof(r.item_id, e.on_date) as unit_cost
          from events e
          join plantings p on p.id = e.planting_id and p.user_id = $1
          join recipe_lines r on r.crop_id = p.crop_id and r.user_id = $1          -- the recipe that applied on the day, not today's
                             and (r.valid_from is null or r.valid_from <= e.on_date) and (r.valid_to is null or r.valid_to >= e.on_date)
          left join planting_guide g on g.crop_id = p.crop_id and g.user_id = $1
+         left join seed_batches sb on sb.id = p.seed_batch_id and sb.user_id = $1
      )
      select coalesce(sum(trays * qty * unit_cost), 0)::float8 as consumables,
             coalesce(sum(trays * qty * unit_cost) filter (where kind = 'discarded'), 0)::float8 as consumables_wasted,
@@ -121,7 +123,7 @@ export async function profit(db, userId, from, to) {
   }
 }
 
-router.get('/profit', async (req, res) => {
+router.get('/profit', harvestDue, async (req, res) => {
   const { from, to } = await periodRange(req.db, req.auth.userId, req.query)
   res.json({ ok: true, ...(await profit(req.db, req.auth.userId, from, to)) })
 })
@@ -155,7 +157,7 @@ router.get('/rota/week', async (req, res) => {
 async function receivables(db, userId) {
   const { rows } = await db.query(
     `select t.order_id as id, t.customer_id, c.name as customer_name, t.delivery_date::text as delivery_date,
-            (t.delivery_date + coalesce(c.payment_days, 0))::text as due_on, o.invoice_ref,
+            (t.delivery_date + coalesce(c.payment_days, 0))::text as due_on, o.invoice_ref, o.invoiced_on::text as invoiced_on,
             t.total::float8 as total, t.amount_paid::float8 as amount_paid, t.balance_owed::float8 as balance_owed
        from order_totals t
        join orders o on o.id = t.order_id and o.user_id = t.user_id
@@ -342,7 +344,7 @@ export async function forecast(db, userId, from, to) {
   return { from, to, items, missing, complete: Object.values(missing).every((v) => (Array.isArray(v) ? v.length === 0 : !v)) }
 }
 
-router.get('/forecast', async (req, res) => {
+router.get('/forecast', harvestDue, async (req, res) => {
   const from = req.query.from ? date(req.query.from, 'from') : todayIso()
   const to = req.query.to ? date(req.query.to, 'to') : addDays(from, 13)
   if (to < from) throw new HttpError(400, 'to cannot be before from.')
@@ -352,7 +354,7 @@ router.get('/forecast', async (req, res) => {
 
 // ---- reminders -----------------------------------------------------------------------------------------------------
 // Everything due in the next N days (default 7): sowing, harvesting, deliveries, and unpaid invoices.
-router.get('/reminders', async (req, res) => {
+router.get('/reminders', harvestDue, async (req, res) => {
   const n = req.query.days ? int(req.query.days, 'days', { min: 1, max: 60 }) : 7
   const today = todayIso()
   const to = addDays(today, n)

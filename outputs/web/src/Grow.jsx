@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { api as authedFetch } from './auth.jsx'
 import Trials from './Trials.jsx'
+import { AddCropHint, growingCrops } from './ui.jsx'
 import { invalidate, useResource } from './data.jsx'
 import './Grow.css'
 
@@ -41,7 +42,7 @@ function CropSelect({ crops, value, onChange, required = true }) {
   return (
     <select value={value} onChange={(e) => onChange(e.target.value)} required={required}>
       <option value="">Choose crop…</option>
-      {crops.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+      {growingCrops(crops, value).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
     </select>
   )
 }
@@ -56,7 +57,7 @@ export function Guide() {
 
   const shown = useMemo(() => {
     const n = q.trim().toLowerCase()
-    return (rows || []).filter((r) => !n || r.name.toLowerCase().includes(n) || r.crop_group.toLowerCase().includes(n))
+    return (rows || []).filter((r) => r.growing && (!n || r.name.toLowerCase().includes(n) || r.crop_group.toLowerCase().includes(n)))
   }, [rows, q])
 
   const edit = (r) => {
@@ -68,7 +69,7 @@ export function Guide() {
   }
   const save = async (e) => {
     e.preventDefault()
-    try { await api(`/api/guide/${editing}`, { method: 'PUT', body: form }); setEditing(null); reload(); invalidate('/api/costs', '/api/products/costs', '/api/plantings', '/api/seed-batches', '/api/forecast') } catch (x) { setErr(x.message) }
+    try { await api(`/api/guide/${editing}`, { method: 'PUT', body: form }); setEditing(null); reload(); invalidate('/api/costs', '/api/products/costs', '/api/plantings', '/api/harvests', '/api/seed-batches', '/api/forecast') } catch (x) { setErr(x.message) }
   }
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
 
@@ -77,8 +78,10 @@ export function Guide() {
   return (
     <>
       <p className="muted">Your own sowing notes per crop. Nothing is pre-filled: “Your logged avg” comes from your harvest log.</p>
+      <AddCropHint />
       <input type="search" placeholder="Search crops…" value={q} onChange={(e) => setQ(e.target.value)} />
-      <div className="grow-scroll">
+      {shown.length === 0 && <p className="muted">{q ? 'None of the crops you grow match.' : 'No crops yet. Add the crops you grow on the Crops page and they appear here.'}</p>}
+      {shown.length > 0 && <div className="grow-scroll">
         <table>
           <thead><tr><th>Crop</th><th>Seed g/tray</th><th>Soak h</th><th>Blackout d</th><th>Days</th><th>Medium</th><th>Your logged avg</th><th /></tr></thead>
           <tbody>
@@ -108,7 +111,7 @@ export function Guide() {
             ))}
           </tbody>
         </table>
-      </div>
+      </div>}
     </>
   )
 }
@@ -120,18 +123,34 @@ const BATCH_BLANK = {
 }
 const STATUS_CLASS = { TRACKING: 'ok', FINISHED: 'done', 'WAITING TO START': 'wait', IGNORED: 'faint' }
 
+/** The bags that matter day to day: for each crop, the newest one in use and the newest one waiting to be opened. (`rows` is newest first.) */
+function currentBags(rows) {
+  const seen = new Set()
+  return rows.filter((r) => {
+    if (r.status !== 'TRACKING' && r.status !== 'WAITING TO START') return false
+    const key = `${r.crop_name.trim().toLowerCase()}|${r.status}`
+    return !seen.has(key) && seen.add(key)
+  })
+}
+
 export function SeedBatches({ crops }) {
   const [rows, error, reload] = useLoad('/api/seed-batches', 'batches')
   const [form, setForm] = useState(BATCH_BLANK)
   const [editing, setEditing] = useState(null)       // batch id, or 'new'
   const [err, setErr] = useState(null)
   const [q, setQ] = useState('')
+  const [all, setAll] = useState(false)
+  const [note, setNote] = useState(null)
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
 
+  const current = useMemo(() => currentBags(rows || []), [rows])
+  const hidden = (rows?.length ?? 0) - current.length
+  const uncounted = (rows || []).filter((r) => !r.purchase_id && r.bought_g != null && r.cost != null && r.purchased_on).length
   const shown = useMemo(() => {
     const n = q.trim().toLowerCase()
-    return (rows || []).filter((r) => !n || [r.batch_ref, r.crop_name, r.variety, r.supplier].some((x) => (x || '').toLowerCase().includes(n)))
-  }, [rows, q])
+    if (!n) return all ? [...current, ...(rows || []).filter((r) => !current.includes(r))] : current
+    return (rows || []).filter((r) => [r.batch_ref, r.crop_name, r.variety, r.supplier].some((x) => (x || '').toLowerCase().includes(n)))
+  }, [rows, q, all, current])
 
   const pickCrop = (v) => {
     const c = crops.find((x) => String(x.id) === v)
@@ -160,6 +179,13 @@ export function SeedBatches({ crops }) {
     if (!confirm(`Delete seed batch ${r.batch_ref}? Plantings that used it are kept but lose the link.`)) return
     try { await api(`/api/seed-batches/${r.id}`, { method: 'DELETE' }); reload() } catch (x) { setErr(x.message) }
   }
+  const count = async () => {
+    if (!confirm(`Record ${uncounted} ${uncounted === 1 ? 'bag' : 'bags'} as purchases, using the price, size and date on each?\n\nYour cost items and what a tray costs will then use them. Costs already logged on trays and orders do not change.`)) return
+    try {
+      const r = await api('/api/seed-batches/record-purchases', { method: 'POST', body: {} })
+      setErr(null); setNote(`${r.count} ${r.count === 1 ? 'bag' : 'bags'} recorded under Costs, Purchases.`); reload(); invalidate('/api/costs', '/api/products/costs', '/api/forecast')
+    } catch (x) { setErr(x.message) }
+  }
   const start = async (r) => {
     try { await api(`/api/seed-batches/${r.id}`, { method: 'PATCH', body: { tracking: 'tracking' } }); reload() } catch (x) { setErr(x.message) }
   }
@@ -167,7 +193,7 @@ export function SeedBatches({ crops }) {
   const formEl = (
     <form onSubmit={save} className="grow-form">
       <label>Batch ref<input required maxLength={100} value={form.batch_ref} onChange={set('batch_ref')} /></label>
-      <label>Crop (catalogue)<CropSelect crops={crops} value={form.crop_id} onChange={pickCrop} required={false} /></label>
+      <label>Crop you grow<CropSelect crops={crops} value={form.crop_id} onChange={pickCrop} required={false} /></label>
       <label>Crop name<input required maxLength={100} value={form.crop_name} onChange={set('crop_name')} /></label>
       <label>Variety<input maxLength={100} value={form.variety} onChange={set('variety')} /></label>
       <label>Supplier<input maxLength={100} value={form.supplier} onChange={set('supplier')} /></label>
@@ -205,6 +231,9 @@ export function SeedBatches({ crops }) {
       {editing === 'new' ? formEl : <p><button onClick={() => open(null)}>Add seed batch</button></p>}
       <input type="search" placeholder="Search batch, crop, supplier…" value={q} onChange={(e) => setQ(e.target.value)} />
       {!editing || editing === 'new' ? <Err msg={editing ? null : err} /> : null}
+      {uncounted > 0 && <p className="foot warn">{uncounted} {uncounted === 1 ? 'bag has a price that is' : 'bags have a price that is'} not in your costs yet. <button type="button" className="plain linkbtn" onClick={count}>Count {uncounted === 1 ? 'it' : 'them'}</button></p>}
+      {note && <p className="foot" role="status">{note}</p>}
+      {rows?.length > 0 && !q && !all && <p className="muted">Showing the newest bag in use and the newest one waiting, for each crop.</p>}
       {!rows ? <p>Loading…</p> : !rows.length ? <p className="muted">No seed batches yet.</p> : (
         <div className="grow-scroll"><table>
           <thead><tr>
@@ -231,6 +260,8 @@ export function SeedBatches({ crops }) {
             </tr>))}</tbody>
         </table></div>
       )}
+      {rows?.length > 0 && !shown.length && <p className="muted">{q ? 'No bags match.' : 'No bags are in use or waiting.'}</p>}
+      {!q && hidden > 0 && <p><button type="button" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Show less' : `Show more (${hidden})`}</button></p>}
     </>
   )
 }

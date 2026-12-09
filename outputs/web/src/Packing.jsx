@@ -60,13 +60,13 @@ export default function Packing() {
   const [view, setView] = useState('next')
   const [pick, setPick] = useState(today)
   const monday = mondayOf(today)
-  const [from, to] = view === 'next' ? [today, addDays(today, 6)] : view === 'week' ? [monday, addDays(monday, 6)] : [pick || today, pick || today]
+  const [from, to] = view === 'next' ? [today, addDays(today, 6)] : view === 'week' ? [monday, addDays(monday, 6)] : view === 'nextweek' ? [addDays(monday, 7), addDays(monday, 13)] : [pick || today, pick || today]
   const res = useResource(`/api/packing?from=${from}&to=${to}`)
   const days = res.data?.days ?? NONE
   return (
     <div className="dash packing">
       <PageHead title="Packing" sub="What to cut, what goes in each box, and who gets it.">
-        <Seg label="Days" value={view} onChange={setView} options={[['next', 'Next 7 days'], ['week', 'This week'], ['day', 'One day']]} />
+        <Seg label="Days" value={view} onChange={setView} options={[['next', 'Next 7 days'], ['week', 'This week'], ['nextweek', 'Next week'], ['day', 'One day']]} />
         {view === 'day' && <input type="date" aria-label="Day" value={pick} onChange={(e) => setPick(e.target.value)} />}
         <button type="button" className="primary" onClick={() => window.print()} disabled={!days.length}>Print</button>
       </PageHead>

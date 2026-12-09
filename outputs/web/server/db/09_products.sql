@@ -123,7 +123,7 @@ select o.user_id, date_trunc('week', o.delivery_date)::date as week_start, l.pro
  group by o.user_id, date_trunc('week', o.delivery_date), l.product_id, p.name;
 
 -- The standing-order lines that fall due on a given date: right weekday, within valid_from..valid_to, customer still
--- active, and for week1 / week2 lines the right alternate week (from user_settings.rota_week1_start).
+-- active, not a delivery the user deleted (rota_skips), and for week1 / week2 lines the right alternate week (from user_settings.rota_week1_start).
 -- Each line is for a crop (older data) or a product; the other column is null.
 drop function if exists rota_due(date);
 create function rota_due(p_date date)
@@ -136,6 +136,7 @@ language sql stable as $$
    where r.user_id = app_user() and c.active
      and r.weekday = extract(isodow from p_date)::int
      and r.valid_from <= p_date and (r.valid_to is null or r.valid_to >= p_date)
+     and not exists (select 1 from rota_skips k where k.user_id = r.user_id and k.customer_id = r.customer_id and k.rota_date = p_date)
      and (r.cycle = 'every'
           or (s.rota_week1_start is not null and r.cycle = 'week' || rota_week_of(p_date, s.rota_week1_start)::text))
 $$;

@@ -9,10 +9,10 @@ Apply with `npm run db:migrate` (files run in name order, all idempotent, one ad
 | `01_auth.sql` | users, oauth_identities, refresh_tokens, invites, password_resets, registrations, audit_log (account data: **no access for the app role**) |
 | `02_profile.sql` | farm_profile (1 per user), farm_staff (names only), user_settings |
 | `03_crops.sql` | crops (catalogue + own), mix_components, `crop_visible()` |
-| `04_grow.sql` | planting_guide → plantings → harvests / discards → user_crop_stats |
+| `04_grow.sql` | growing_crops (what the dropdowns offer), planting_guide → plantings → harvests / discards → user_crop_stats. `harvests.yield_g` null = not weighed yet; `harvests.automatic` = the app harvested it by age, nobody pressed it |
 | `05_costs.sql` | cost_settings, cost_items → purchases / recipe_lines (dated, no overlapping lines per ingredient) / equipment_assets / overheads; views item_unit_costs, recipe_line_costs, crop_consumable_cost_per_tray, tray_depreciation_per_use, daily_overhead_costs; `item_unit_cost_asof()` |
 | `06_seed.sql` | seed_batches (optional link to a purchase); adds plantings.seed_batch_id |
-| `07_sales.sql` | customers, prices, pack_weights, customer_rota, orders → order_lines / order_payments; views order_totals, customer_sales, weekly_sales (week × customer), weekly_sales_by_crop (week × crop); `price_for()`, `rota_due()`. `orders.rota_date` is the standing-order day an order was made for, so moving its delivery date never creates it twice |
+| `07_sales.sql` | customers, prices, pack_weights, customer_rota, orders → order_lines / order_payments; views order_totals, customer_sales, weekly_sales (week × customer), weekly_sales_by_crop (week × crop); `price_for()`, `rota_due()`. `orders.rota_date` is the standing-order day an order was made for, so moving its delivery date never creates it twice. `rota_skips` = single standing deliveries the user deleted (`rota_due()` leaves them out). `customers.active` = false pauses a customer: a trigger cancels their coming standing orders and `orders.paused_status` brings them back |
 | `08_experiments.sql` | experiments → experiment_trays |
 | `09_billing.sql` | subscriptions (free/paid), token_ledger (append-only), `token_balance()`. Account data: no access for the app role |
 | `09_products.sql` | products → product_crops (grams of each crop per unit) / product_packaging (packaging cost items per unit, only `packaging`/`label` consumables) |

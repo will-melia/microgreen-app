@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 
 // Small shared pieces for the pages: number/date formatting, the card frame, and form helpers. Dates are ISO 'YYYY-MM-DD' strings in UTC.
 /** One shared empty list, so `data ?? NONE` keeps the same identity between renders (memo-friendly). */
@@ -82,4 +83,17 @@ export const WEEKDAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fr
 export function CostCell({ value, snapshot }) {
   if (value != null) return <span className="mono" title={`Logged ${snapshot?.as_of ?? ''}`}>{gbp(value)}</span>
   return <span className="chip wait" title={(snapshot?.missing ?? []).join('; ') || 'No cost logged'}>No cost</span>
+}
+
+/** The crops a dropdown offers: the ones switched on as growing (Crops page), plus any already chosen in the form being edited. */
+export const growingCrops = (crops, ...chosen) => crops.filter((c) => c.growing || chosen.some((id) => String(id) === String(c.id)))
+export const AddCropHint = () => <p className="foot">Only crops you grow are listed. <Link to="/crops">Add another crop</Link> on the Crops page.</p>
+
+/** Show a long list a page at a time: const [shown, moreButton] = useMore(rows, 30, filterKey). A new filterKey starts from the top again. */
+export function useMore(rows, size = Infinity, resetKey = '') {
+  const [at, setAt] = useState({ key: resetKey, pages: 1 })
+  const pages = at.key === resetKey ? at.pages : 1
+  const left = rows.length - pages * size
+  return [size === Infinity ? rows : rows.slice(0, pages * size),
+    left > 0 ? <p className="foot more"><button type="button" onClick={() => setAt({ key: resetKey, pages: pages + 1 })}>Load another {Math.min(left, size)}</button> <span>{rows.length - left} of {rows.length} shown</span></p> : null]
 }

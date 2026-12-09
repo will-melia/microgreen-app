@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { api as authedFetch } from './auth.jsx'
 import { invalidate } from './data.jsx'
 import './Settings.css'
@@ -192,6 +192,54 @@ function General({ data, reload, msg, setMsg }) {
           {msg && <span role={msg.ok ? 'status' : 'alert'} className={msg.ok ? 'st-ok' : 'st-err'}>{msg.text}</span>}
         </div>
       </form>
+    </Section>
+  )
+}
+
+// ------------------------------------------------------------------ crops you grow: how long each takes
+// Saved to the planting guide (the one place days to harvest live). Trays older than this are marked harvested automatically.
+function CropTimes({ data, reload }) {
+  const rows = useMemo(() => data.guide.guide.filter((g) => g.growing && g.category !== 'mix'), [data.guide])
+  const saved = (r) => (r.days_to_harvest == null ? '' : String(Number(r.days_to_harvest)))
+  const [draft, setDraft] = useState({})              // crop id -> what is typed, only for the ones changed
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState(null)
+  const changed = rows.filter((r) => r.crop_id in draft && draft[r.crop_id] !== saved(r))
+  const unset = rows.filter((r) => r.days_to_harvest == null)
+  const type = (id, v) => { setMsg(null); setDraft((d) => ({ ...d, [id]: v })) }
+  const save = async (e) => {
+    e.preventDefault(); setBusy(true); setMsg(null)
+    try {
+      for (const r of changed) await api(`/api/guide/${r.crop_id}`, { method: 'PATCH', body: { days_to_harvest: draft[r.crop_id] } })
+      setDraft({}); await reload(); setMsg({ ok: true, text: 'Saved.' })
+    } catch (x) { setMsg({ ok: false, text: x.message }); await reload() } finally { setBusy(false) }
+  }
+  return (
+    <Section id="crops" title="Crops you grow" lede="How many days each crop takes from sowing to harvest. Once a tray is older than this it is marked as harvested for you; leave it blank and its trays stay on the shelves until you log the harvest yourself.">
+      {rows.length === 0 ? <p className="st-empty">No crops yet. <Link className="st-link" to="/crops">Add the crops you grow</Link> first.</p> : (
+        <form onSubmit={save}>
+          {unset.length > 0 && <p className="st-note">{unset.length} {unset.length === 1 ? 'crop has' : 'crops have'} no time set, so {unset.length === 1 ? 'its' : 'their'} trays are never harvested automatically.</p>}
+          <div className="st-scroll"><table className="st-table">
+            <thead><tr><th>Crop</th><th>Average days to harvest</th><th>From your harvest log</th></tr></thead>
+            <tbody>{rows.map((r) => {
+              const avg = r.logged_days_to_harvest == null ? null : Math.round(Number(r.logged_days_to_harvest))
+              const now = draft[r.crop_id] ?? saved(r)
+              return (
+                <tr key={r.crop_id}>
+                  <td><strong>{r.name}</strong></td>
+                  <td><input className="st-days" type="number" min="0.5" max="120" step="any" placeholder="not set" aria-label={`Days to harvest for ${r.name}`} value={now} onChange={(e) => type(r.crop_id, e.target.value)} /></td>
+                  <td>{avg == null ? <span className="st-muted">no weighed harvests yet</span> : <>{num(r.logged_days_to_harvest, 1)} days{String(avg) !== now && avg > 0 && <> <button type="button" className="st-link" onClick={() => type(r.crop_id, String(avg))}>Use {avg}</button></>}</>}</td>
+                </tr>
+              )
+            })}</tbody>
+          </table></div>
+          <div className="st-formbar">
+            <button className="st-primary" disabled={busy || !changed.length}>{busy ? 'Saving…' : 'Save days to harvest'}</button>
+            {msg && <span role={msg.ok ? 'status' : 'alert'} className={msg.ok ? 'st-ok' : 'st-err'}>{msg.text}</span>}
+          </div>
+        </form>
+      )}
+      <p className="st-note"><Link className="st-link" to="/crops">Add or remove crops</Link> on the Crops page. Seed weight, soaking and blackout are in the <Link className="st-link" to="/growing">Planting guide</Link>.</p>
     </Section>
   )
 }
@@ -569,7 +617,7 @@ const SOURCES = [
   ['purchases', '/api/costs/purchases'], ['recipes', '/api/costs/recipes'], ['overheads', '/api/costs/overheads'],
   ['equipment', '/api/costs/equipment'], ['daily', '/api/costs/daily-overheads'], ['perTray', '/api/costs/per-tray'],
 ]
-const JUMPS = [['general', 'General'], ['seed', 'Seed'], ['compost', 'Compost'], ['other', 'Packaging & other'], ['running', 'Running costs'], ['equipment', 'Equipment'], ['invoices', 'Invoices'], ['pertray', 'Cost per tray']]
+const JUMPS = [['general', 'General'], ['crops', 'Crops'], ['seed', 'Seed'], ['compost', 'Compost'], ['other', 'Packaging & other'], ['running', 'Running costs'], ['equipment', 'Equipment'], ['invoices', 'Invoices'], ['pertray', 'Cost per tray']]
 
 export default function Settings() {
   const [data, setData] = useState(null)
@@ -585,10 +633,15 @@ export default function Settings() {
   }, [])
   useEffect(() => { reload() }, [reload])
   // after a change here, refresh what the other pages have already loaded
-  const changed = useCallback(async () => { await reload(); invalidate('/api/costs', '/api/settings', '/api/products', '/api/forecast') }, [reload])
+  const changed = useCallback(async () => { await reload(); invalidate('/api/costs', '/api/settings', '/api/products', '/api/forecast', '/api/guide', '/api/plantings', '/api/harvests') }, [reload])
 
   const m = useMemo(() => moneyFor(data?.settings.settings.currency || 'GBP'), [data])
   const jump = (id) => document.getElementById(`st-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+
+  // a link such as /settings#crops opens at that section, once there is something to scroll to
+  const { hash } = useLocation()
+  const ready = !!data
+  useEffect(() => { if (ready && hash) document.getElementById(`st-${hash.slice(1)}`)?.scrollIntoView({ block: 'start' }) }, [ready, hash])
 
   if (!data) return <section className="st">{error ? <p role="alert" className="st-err">{error}</p> : <p>Loading…</p>}</section>
   const common = { data, m, reload: changed }
@@ -603,6 +656,7 @@ export default function Settings() {
       </header>
       {error && <p role="alert" className="st-err">{error}</p>}
       <General key={JSON.stringify([data.settings.settings, data.costSettings.settings])} {...common} msg={msg} setMsg={setMsg} />
+      <CropTimes {...common} />
       <Seed {...common} />
       <Items {...common} id="compost" title="Compost & growing medium" cats={['compost']} defaultUnit="L" noun="compost"
         lede="The names and prices of the composts or mats you grow in. Quantities per tray live in each crop's recipe." />

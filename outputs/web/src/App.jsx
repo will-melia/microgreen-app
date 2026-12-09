@@ -125,7 +125,7 @@ function Shell({ user, signOut, reloadUser }) {
           <Route path="/customers" element={<Customers />} />
           <Route path="/products" element={<Legacy title="Products" sub="What you sell, and what goes in one unit."><Products /></Legacy>} />
           <Route path="/costs" element={<Costs />} />
-          <Route path="/crops" element={<Legacy title="Crops" sub="The shared catalogue plus your own crops."><Crops /></Legacy>} />
+          <Route path="/crops" element={<Crops />} />
           <Route path="/growing" element={<Legacy title="Planting guide" sub="Your sowing notes per crop, and your logged yields."><Grow /></Legacy>} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/farm-week" element={<FarmWeek />} />

@@ -2,13 +2,13 @@ import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import Manage from './Manage.jsx'
 import { keys, useResource, write } from './data.jsx'
-import { Card, Err, PageHead, Seg, Status, day10, isoToday, fmtShort, gbp, num, useAction } from './ui.jsx'
+import { Card, Err, PageHead, Seg, Status, day10, isoToday, fmtShort, gbp, growingCrops, num, useAction } from './ui.jsx'
 
 // Costs: everything that goes into the cost of a tray. Keep every purchase (never overwrite a price): each order and tray stores the
 // cost it had on the day, so a new price only affects what you log from then on.
 const CATS = ['seed', 'compost', 'packaging', 'label', 'tray', 'tool', 'light', 'shelving', 'electricity', 'water', 'rent', 'labour', 'delivery', 'other'].map((v) => [v, v])
 const KINDS = [['consumable', 'Consumable (seed, compost, packaging)'], ['equipment', 'Equipment (lights, trays)'], ['overhead', 'Overhead (rent, power)']]
-const REFRESH = ['/api/costs', '/api/profit', '/api/products', '/api/sales']
+const REFRESH = ['/api/costs', '/api/profit', '/api/products', '/api/sales', '/api/seed-batches']
 const TABS = [['items', 'Items'], ['purchases', 'Purchases'], ['recipes', 'Tray recipes'], ['equipment', 'Equipment'], ['overheads', 'Overheads'], ['settings', 'Settings']]
 
 function PerTray() {
@@ -78,7 +78,7 @@ export default function Costs() {
       {tab === 'items' && <>
         <PerTray />
         <Manage title="Cost items" noun="item" path="/api/costs/items" refresh={REFRESH} addLabel="Add item"
-          intro="Things you buy or pay for. Add an item here, then record what you paid under Purchases."
+          intro="Things you buy or pay for. Add an item here, then record what you paid under Purchases. The current cost follows your purchases by itself, and a seed bag recorded as a purchase counts too."
           fields={[
             { key: 'name', label: 'Name', required: true, max: 120 },
             { key: 'kind', label: 'Kind', type: 'select', options: KINDS, required: true, edit: false },
@@ -117,7 +117,7 @@ export default function Costs() {
         <Manage title="Tray recipes" noun="recipe line" path="/api/costs/recipes" refresh={REFRESH} addLabel="Add ingredient"
           intro="What goes into ONE tray of a crop. Tick “seed from planting guide” to use the seed grams you entered there. To change an ingredient, end the old line (until) and add a new one from the next day, so past trays keep the old recipe."
           fields={[
-            { key: 'crop_id', label: 'Crop', type: 'select', options: crops.map((c) => [c.id, c.name]), required: true },
+            { key: 'crop_id', label: 'Crop', type: 'select', options: growingCrops(crops).map((c) => [c.id, c.name]), required: true, nameOf: (id) => crops.find((c) => c.id === Number(id))?.name, hint: 'Only crops you grow. Add more on the Crops page.' },
             { key: 'item_id', label: 'Ingredient', type: 'select', options: opts('consumable'), required: true, nameOf: itemName },
             { key: 'from_planting_guide', label: 'Seed from planting guide', type: 'checkbox' },
             { key: 'qty_per_tray', label: 'Amount per tray', type: 'number', from: (r) => r.qty_per_tray_entered, when: (x) => !x.from_planting_guide },

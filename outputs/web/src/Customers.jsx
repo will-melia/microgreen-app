@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 import Manage from './Manage.jsx'
+import RecordPayment from './RecordPayment.jsx'
+import StandingOrderForm from './StandingOrder.jsx'
 import { keys, useResource, write } from './data.jsx'
 import { Card, Err, NONE, PageHead, Seg, WEEKDAYS, day10, fmtShort, gbp, isoToday, useAction } from './ui.jsx'
 
@@ -8,34 +10,11 @@ import { Card, Err, NONE, PageHead, Seg, WEEKDAYS, day10, fmtShort, gbp, isoToda
 const TYPES = ['restaurant', 'cafe', 'farm_shop', 'online', 'market', 'private', 'other'].map((v) => [v, v.replace('_', ' ')])
 const PATTERNS = [['standing', 'Standing order'], ['mixed', 'Standing + extras'], ['random', 'Random (orders when they like)']]
 const TERMS = [['invoice', 'Invoice'], ['sale_and_return', 'Sale or return'], ['cash', 'Cash'], ['prepaid', 'Prepaid']]
-const CHANGES = ['/api/customers', '/api/rota', '/api/prices', '/api/product-prices', '/api/products', '/api/pack-weights', '/api/forecast', '/api/orders', '/api/sales', '/api/receivables']
+const CHANGES = ['/api/customers', '/api/rota', '/api/prices', '/api/product-prices', '/api/products', '/api/pack-weights', '/api/forecast', '/api/orders', '/api/sales', '/api/receivables', '/api/packing', '/api/reminders', 'dash:']
 const TABS = [['customers', 'Customers'], ['rota', 'Standing orders'], ['prices', 'Prices']]
 const cycleText = { every: 'Every week', week1: 'Week 1 only', week2: 'Week 2 only' }
 
-// One payment that covers everything a customer owes, or part of it. The oldest orders are paid off first.
-function TakePayment({ customer, owed, onClose }) {
-  const [f, setF] = useState({ amount: owed.toFixed(2), paid_on: isoToday(), method: 'bank_transfer' })
-  const [run, busy, err] = useAction()
-  const save = (e) => {
-    e.preventDefault()
-    run(async () => {
-      const r = await write(`/api/customers/${customer.id}/payments`, { body: f }, CHANGES)
-      onClose(`${gbp(f.amount)} from ${customer.name} recorded against ${r.payments.length} ${r.payments.length === 1 ? 'order' : 'orders'}, oldest first.`)
-    })
-  }
-  return (
-    <Card id="pay-h" title={`Payment from ${customer.name}`} aside={<span className="mono muted">owes {gbp(owed)}</span>}>
-      <form className="mform" onSubmit={save}>
-        <label>Amount<input type="number" required min="0.01" step="0.01" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></label>
-        <label>Paid on<input type="date" required value={f.paid_on} onChange={(e) => setF({ ...f, paid_on: e.target.value })} /></label>
-        <label>Method<select value={f.method} onChange={(e) => setF({ ...f, method: e.target.value })}>{[['bank_transfer', 'Bank transfer'], ['cash', 'Cash'], ['card', 'Card'], ['other', 'Other']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
-        <div className="mform-act"><button type="submit" className="primary" disabled={busy}>Record payment</button><button type="button" onClick={() => onClose()}>Cancel</button></div>
-      </form>
-      <p className="foot">Pays off the oldest orders first. To pay one particular order, open it under <Link to="/orders">Orders</Link>.</p>
-      <Err msg={err} />
-    </Card>
-  )
-}
+const newestFirst = (a, b) => day10(b.valid_from).localeCompare(day10(a.valid_from)) || b.id - a.id
 
 export default function Customers() {
   const [params, setParams] = useSearchParams()
@@ -56,17 +35,27 @@ export default function Customers() {
   const summaryR = useResource(keys.customerSummary)
   const owed = useMemo(() => new Map((summaryR.data?.customers ?? NONE).map((c) => [c.customer_id, c])), [summaryR.data])
   const [paying, setPaying] = useState(null)
+  const [standing, setStanding] = useState(false)      // the new standing order form is open
   const [note, setNote] = useState(null)
+  const [run, busy, err] = useAction()
+  const n = (count, what) => `${count} ${what}${count === 1 ? '' : 's'}`
+  const pause = (c) => run(async () => {
+    const r = await write(`/api/customers/${c.id}/pause`, { body: { paused: c.active } }, CHANGES)
+    setNote(c.active
+      ? `${c.name} is paused. ${r.taken_off ? `${n(r.taken_off, 'coming standing order')} taken off Orders and Packing; Resume puts ${r.taken_off === 1 ? 'it' : 'them'} back.` : 'No new standing orders will be made for them.'}${r.still_on ? ` ${n(r.still_on, 'other order')} still to deliver: cancel ${r.still_on === 1 ? 'it' : 'those'} under Orders if not wanted.` : ''}`
+      : `${c.name} is back on.${r.put_back ? ` ${n(r.put_back, 'standing order')} put back on Orders and Packing.` : ''}`)
+  })
   const range = (r) => (r.valid_to ? `${fmtShort(day10(r.valid_from))} – ${fmtShort(day10(r.valid_to))}` : `from ${fmtShort(day10(r.valid_from))}`)
 
   return (
     <div className="dash">
       <PageHead title="Customers" sub="Who you sell to, what they have on standing order, and what you charge them.">
-        <Seg label="Section" value={tab} onChange={(t) => setParams(t === 'customers' ? {} : { tab: t }, { replace: true })} options={TABS} />
+        <Seg label="Section" value={tab} onChange={(t) => { setNote(null); setParams(t === 'customers' ? {} : { tab: t }, { replace: true }) }} options={TABS} />
       </PageHead>
 
-      {tab === 'customers' && note && <p className="foot" role="status">{note}</p>}
-      {tab === 'customers' && paying && <TakePayment key={paying.id} customer={paying} owed={owed.get(paying.id)?.balance_owed ?? 0} onClose={(msg) => { setPaying(null); setNote(msg ?? null) }} />}
+      {note && <p className="foot" role="status">{note}</p>}
+      <Err msg={err} />
+      {tab === 'customers' && paying && <RecordPayment key={paying.id} customerId={paying.id} onCancel={() => setPaying(null)} onDone={(msg) => { setPaying(null); setNote(msg) }} />}
       {tab === 'customers' && (
         <Manage title="Customers" noun="customer" path="/api/customers" refresh={CHANGES} addLabel="Add customer"
           intro="Random customers order whenever they like with no set amount, so they have no standing order; their orders are typed in one at a time."
@@ -79,7 +68,6 @@ export default function Customers() {
             { key: 'contact_name', label: 'Contact' }, { key: 'email', label: 'Email', type: 'email' }, { key: 'phone', label: 'Phone' },
             { key: 'address_line1', label: 'Address' }, { key: 'town', label: 'Town' }, { key: 'postcode', label: 'Postcode' },
             { key: 'delivery_notes', label: 'Delivery notes (gate code, drop-off)', wide: true }, { key: 'notes', label: 'Notes', wide: true },
-            { key: 'active', label: 'Still buying', type: 'checkbox', default: true },
           ]}
           columns={[
             { key: 'name', label: 'Customer', render: (r) => <b>{r.name}</b> },
@@ -88,23 +76,30 @@ export default function Customers() {
             { key: 'terms', label: 'Terms', render: (r) => `${TERMS.find(([k]) => k === r.terms)?.[1]}${r.payment_days != null ? ` · ${r.payment_days}d` : ''}` },
             { key: 'contact', label: 'Contact', render: (r) => [r.contact_name, r.phone || r.email].filter(Boolean).join(' · ') || '—' },
             { key: 'owed', label: 'Owes you', right: true, render: (r) => { const v = owed.get(r.id)?.balance_owed ?? 0; return v > 0.004 ? <b>{gbp(v)}</b> : '—' } },
-            { key: 'active', label: 'Status', render: (r) => (r.active ? <span className="chip ok">Active</span> : <span className="chip s-off">Stopped</span>) },
+            { key: 'active', label: 'Status', render: (r) => (r.active ? <span className="chip ok">Active</span> : <span className="chip s-wait">Paused</span>) },
           ]}
-          extraActions={(r) => (owed.get(r.id)?.balance_owed ?? 0) > 0.004 && <button type="button" className="plain linkbtn" onClick={() => { setNote(null); setPaying(r); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>Take payment</button>} />
+          extraActions={(r) => <>
+            {(owed.get(r.id)?.balance_owed ?? 0) > 0.004 && <button type="button" className="plain linkbtn" onClick={() => { setNote(null); setPaying(r); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>Record payment</button>}
+            <button type="button" className="plain linkbtn" disabled={busy} title={r.active ? 'Stop their standing orders for now. Nothing is deleted.' : 'Start their standing orders again'} onClick={() => pause(r)}>{r.active ? 'Pause' : 'Resume'}</button>
+          </>} />
       )}
 
+      {tab === 'rota' && standing && (
+        <Card id="so-h" title="New standing order"><StandingOrderForm onCancel={() => setStanding(false)} onDone={(msg) => { setStanding(false); setNote(`${msg} Press “Create from standing orders” on the Orders page to turn it into orders.`) }} /></Card>
+      )}
       {tab === 'rota' && (
-        <Manage title="Standing orders" noun="standing order" path="/api/rota" refresh={CHANGES} addLabel="Add standing order"
-          intro="What a regular customer takes every delivery. Press “Create from standing orders” on the Orders page to turn these into orders. To change one, end the old line (valid to) and add a new one, so past weeks stay correct."
-          empty={nonRandom.length ? 'No standing orders yet.' : 'Add a customer who is not set to Random first.'}
+        <Manage title="Standing orders" noun="standing order" path="/api/rota" refresh={CHANGES} canAdd={false} pageSize={20} sort={newestFirst}
+          aside={!standing && <button type="button" className="primary" onClick={() => { setNote(null); setStanding(true) }}>Add standing order</button>}
+          intro="What a regular customer takes every delivery. Press “Create from standing orders” on the Orders page to turn these into orders. To change one, give the old line an end date and add a new one, so past weeks stay correct."
+          empty="No standing orders yet. Press Add standing order."
           fields={[
             { key: 'customer_id', label: 'Customer', type: 'select', options: nonRandom, required: true },
             { key: 'product_id', label: 'Product', type: 'select', options: pOpts, required: true, nameOf: productName },
             { key: 'weekday', label: 'Delivery day', type: 'select', options: WEEKDAYS, required: true },
             { key: 'cycle', label: 'Which weeks', type: 'select', required: true, default: 'every', options: Object.entries(cycleText) },
             { key: 'qty', label: 'Quantity', type: 'number', step: 1, required: true },
-            { key: 'valid_from', label: 'From', type: 'date', must: true, hint: 'Blank = today. Use an earlier date to cover past weeks.' },
-            { key: 'valid_to', label: 'Until', type: 'date' },
+            { key: 'valid_from', label: 'Start date', type: 'date', must: true },
+            { key: 'valid_to', label: 'End date (optional)', type: 'date' },
           ]}
           columns={[
             { key: 'customer', label: 'Customer', render: (r) => <b>{cName.get(r.customer_id) ?? r.customer_id}</b> },
@@ -112,8 +107,8 @@ export default function Customers() {
             { key: 'product', label: 'Product', render: (r) => (r.product_id ? pName.get(r.product_id) ?? r.product_id : kName.get(r.crop_id) ?? r.crop_id) },
             { key: 'qty', label: 'Quantity', right: true, render: (r) => String(r.qty) },
             { key: 'cycle', label: 'Weeks', render: (r) => cycleText[r.cycle] },
-            { key: 'range', label: 'Valid', render: range },
-            { key: 'now', label: '', render: (r) => (!r.valid_to || day10(r.valid_to) >= isoToday() ? <span className="chip ok">Current</span> : <span className="chip s-off">Ended</span>) },
+            { key: 'range', label: 'Dates', render: range },
+            { key: 'now', label: '', render: (r) => (day10(r.valid_from) > isoToday() ? <span className="chip wait">Not started</span> : !r.valid_to || day10(r.valid_to) >= isoToday() ? <span className="chip ok">Current</span> : <span className="chip s-off">Ended</span>) },
           ]} />
       )}
 

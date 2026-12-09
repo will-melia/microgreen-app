@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { api as authedFetch } from './auth.jsx'
 import { invalidate, keys, useResource } from './data.jsx'
-import { NONE } from './ui.jsx'
+import { AddCropHint, NONE, growingCrops } from './ui.jsx'
 import './Products.css'
 
 // auth.jsx's api() resolves to { ok:false, error } on failure; this wrapper throws instead so forms can show the message.
@@ -155,7 +155,7 @@ export default function Products() {
     try { await api(`/api/products/${p.id}`, { method: 'DELETE' }); await loadProducts() } catch (x) { setError(x.message) }
   }
 
-  const cropOptions = useMemo(() => crops.map((c) => ({ id: c.id, name: c.name })), [crops])
+  const cropOptions = useMemo(() => growingCrops(crops, ...form.crops.map((c) => c.crop_id)).map((c) => ({ id: c.id, name: c.name })), [crops, form.crops])
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
 
   return (
@@ -184,6 +184,7 @@ export default function Products() {
           <LineEditor title="Microgreens in one unit" share addText="+ Add another green" options={cropOptions} lines={form.crops} idKey="crop_id" amountKey="grams"
             amountLabel="grams" step="any" onChange={(crops) => setForm({ ...form, crops })} empty="No microgreens yet." />
           <p className="muted">Put as many greens in one box as you like, one per line. Total: {g(form.crops.reduce((a, c) => a + (Number(c.grams) || 0), 0))}</p>
+          <AddCropHint />
           <LineEditor title="Packaging used per unit" options={packaging} lines={form.packaging} idKey="item_id" amountKey="qty"
             amountLabel="qty" step="any" onChange={(packaging) => setForm({ ...form, packaging })} empty="No packaging yet." />
           <NewPackaging onCreated={async (id) => { await loadItems(); setForm((f) => ({ ...f, packaging: [...f.packaging, { item_id: String(id), qty: '1' }] })) }} />

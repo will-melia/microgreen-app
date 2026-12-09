@@ -60,3 +60,5 @@
   .st-card { padding: 14px 14px 12px; }
 }
 .st-editing td:first-child input { min-width: 9rem; }
+
+.st .st-table input.st-days { width: 6.5rem; }

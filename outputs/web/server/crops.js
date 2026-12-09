@@ -13,11 +13,12 @@ export const ALLERGENS = ['celery', 'gluten', 'crustaceans', 'eggs', 'fish', 'lu
   'mustard', 'nuts', 'peanuts', 'sesame', 'soya', 'sulphites']
 
 const SELECT = `select id, slug, name, crop_group, category, is_mix, allergens, allergen_notes, allergen_verified,
-                       seed_sources, notes, (user_id is not null) as is_custom
+                       seed_sources, notes, (user_id is not null) as is_custom,
+                       exists (select 1 from growing_crops g where g.crop_id = crops.id and g.user_id = app_user()) as growing
                   from crops`
 
 router.get('/crops', async (req, res) => {
-  const { q, category, group, allergen, custom } = req.query
+  const { q, category, group, allergen, custom, growing } = req.query
   const where = []
   const params = []
   const add = (sql, v) => { params.push(v); where.push(sql.replaceAll('$?', `$${params.length}`)) }
@@ -28,6 +29,7 @@ router.get('/crops', async (req, res) => {
   else if (typeof allergen === 'string' && allergen) add('$? = any(allergens)', allergen)
   if (custom === 'true') where.push('user_id is not null')
   if (custom === 'false') where.push('user_id is null')
+  if (growing === 'true') where.push('exists (select 1 from growing_crops g where g.crop_id = crops.id and g.user_id = app_user())')
   const { rows } = await req.db.query(`${SELECT} ${where.length ? 'where ' + where.join(' and ') : ''} order by crop_group, name`, params)
   res.json({ ok: true, count: rows.length, crops: rows })
 })
@@ -55,7 +57,17 @@ function cropFields(b, prev = {}) {
   }
 }
 
-// Add your own crop (only you can see it).
+// Switch a crop on or off as one you grow. Only these are offered in the app's crop dropdowns; switching one off changes nothing already logged.
+router.put('/crops/:id/growing', async (req, res) => {
+  const cid = idOf(req.params.id, 'crop')
+  const on = bool(body(req).growing, 'Growing')
+  const { rowCount } = await req.db.query('select 1 from crops where id = $1', [cid])
+  if (!rowCount) throw new HttpError(404, 'Crop not found.')
+  await req.db.query(on ? 'insert into growing_crops (user_id, crop_id) values ($1,$2) on conflict do nothing' : 'delete from growing_crops where user_id = $1 and crop_id = $2', [req.auth.userId, cid])
+  res.json({ ok: true, growing: on })
+})
+
+// Add your own crop (only you can see it). You made it to grow it, so it is switched on.
 router.post('/crops', async (req, res) => {
   const f = cropFields(body(req))
   const base = slugify(f.name)
@@ -66,6 +78,7 @@ router.post('/crops', async (req, res) => {
         `insert into crops (user_id, slug, name, crop_group, category, is_mix, allergens, allergen_notes, notes)
          values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
         [req.auth.userId, slug, f.name, f.crop_group, f.category, f.is_mix, f.allergens, f.allergen_notes, f.notes])
+      await req.db.query('insert into growing_crops (user_id, crop_id) values ($1,$2) on conflict do nothing', [req.auth.userId, c.id])
       return res.status(201).json({ ok: true, id: c.id })
     } catch (e) {
       if (e.code !== '23505' || n === 6) throw e              // slug taken by one of your own crops: try the next suffix

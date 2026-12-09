@@ -62,7 +62,7 @@ export async function trayCostAsOf(c, userId, cropId, asOf, { seed = null } = {}
 async function yieldAsOf(c, userId, cropId, asOf) {
   const q = (cond) => c.query(
     `select (sum(h.yield_g) / nullif(sum(h.trays), 0))::float8 as y from harvests h join plantings p on p.id = h.planting_id and p.user_id = h.user_id
-      where h.user_id = $1 and p.crop_id = $2 ${cond}`, cond ? [userId, cropId, asOf] : [userId, cropId])
+      where h.user_id = $1 and p.crop_id = $2 and h.yield_g is not null ${cond}`, cond ? [userId, cropId, asOf] : [userId, cropId])
   const upTo = (await q('and h.harvested_on <= $3::date')).rows[0].y
   if (upTo) return { g: upTo, source: 'harvests to that day' }
   const all = (await q('')).rows[0].y
@@ -188,7 +188,8 @@ export async function logLineCost(c, userId, lineId, { recost = false, basis = '
 
 /** Write the cost onto a planting (cost of one tray on its sowing day). */
 export async function logPlantingCost(c, userId, plantingId, { recost = false, basis = 'logged' } = {}) {
-  const { rows: [p] } = await c.query('select crop_id, seed_g_per_tray::float8 as seed, sown_on::text as d, tray_cost from plantings where id = $1 and user_id = $2', [plantingId, userId])
+  const { rows: [p] } = await c.query(`select p.crop_id, coalesce(p.seed_g_per_tray, b.seed_g_per_tray)::float8 as seed, p.sown_on::text as d, p.tray_cost
+       from plantings p left join seed_batches b on b.id = p.seed_batch_id and b.user_id = p.user_id where p.id = $1 and p.user_id = $2`, [plantingId, userId])
   if (!p) return null
   if (p.tray_cost != null && !recost) return { skipped: true }
   const tray = await trayCostAsOf(c, userId, p.crop_id, p.d, { seed: p.seed })

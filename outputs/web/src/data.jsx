@@ -113,3 +113,16 @@ export function preloadAll() {
   preloadKeys().forEach((k) => load(k))
 }
 export const resetPreload = () => { preloaded = false }
+
+/** One entry per crop and sowing day, however many times it was logged. `ids` are the sowings behind it; tray counts are added up. */
+export function bySowing(plantings) {
+  const m = new Map()
+  for (const p of plantings) {
+    const key = `${p.crop_id}|${String(p.sown_on).slice(0, 10)}|${p.auto_harvest}`
+    const g = m.get(key)
+    if (!g) { m.set(key, { ...p, key, ids: [p.id] }); continue }
+    g.ids.push(p.id)
+    for (const k of ['trays', 'trays_remaining', 'trays_harvested', 'trays_discarded']) g[k] += p[k]
+  }
+  return [...m.values()]
+}

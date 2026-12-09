@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { scoped } from './auth/middleware.js'
 import { HttpError } from './auth/validate.js'
-import { body, date, f, id as idOf, int, num, oneOf, optDate, text } from './input.js'
+import { body, date, f, id as idOf, int, num, oneOf, optDate, optId, text } from './input.js'
 import { parseFields } from './crud.js'
 import { loadSettings } from './settings.js'
 import { logLineCost, logPlantingCost } from './snapshots.js'
@@ -128,6 +128,7 @@ router.post('/orders', async (req, res) => {
   const customerId = idOf(b.customer_id, 'customer')
   const deliveryDate = date(b.delivery_date, 'Delivery date')
   const orderDate = optDate(b.order_date, 'Order date') ?? (deliveryDate < todayIso() ? deliveryDate : todayIso())
+  if (orderDate > deliveryDate) throw new HttpError(400, 'Order date cannot be after the delivery date.')
   const status = b.status == null ? 'confirmed' : oneOf(b.status, STATUSES, 'Status')
   const charge = num(b.delivery_charge, 'Delivery charge', { max: 100000 }) ?? 0
   if (!Array.isArray(b.lines) || b.lines.length < 1 || b.lines.length > 100) throw new HttpError(400, 'An order needs 1 to 100 lines.')
@@ -259,13 +260,36 @@ router.patch('/orders/:id', async (req, res) => {
 
 // What the edit form may change on the order itself (its status has its own buttons).
 const ORDER_EDIT = {
-  delivery_date: f.date('Delivery date').req, invoice_ref: f.text('Invoice number', 40),
+  delivery_date: f.date('Delivery date').req, order_date: f.date('Order date').req, invoice_ref: f.text('Invoice number', 40),
   delivery_charge: { ...f.num('Delivery charge', { max: 100000 }), parse: (v) => num(v, 'Delivery charge', { max: 100000 }) ?? 0 }, notes: f.text('Notes', 2000),
 }
 
+// Deleting an order made from a standing order removes that one delivery only: it is remembered (rota_skips), so creating orders again
+// does not bring it back and the packing list does not ask for it.
 router.delete('/orders/:id', async (req, res) => {
-  const { rowCount } = await req.db.query('delete from orders where id = $1 and user_id = $2', [idOf(req.params.id, 'order'), req.auth.userId])
-  if (!rowCount) throw new HttpError(404, 'Order not found.')
+  await req.db.tx(async (c) => {
+    const { rows: [o] } = await c.query(
+      'delete from orders where id = $1 and user_id = $2 returning customer_id, source, rota_date::text as rota_date', [idOf(req.params.id, 'order'), req.auth.userId])
+    if (!o) throw new HttpError(404, 'Order not found.')
+    if (o.source === 'rota' && o.rota_date) await skipRota(c, req.auth.userId, o.customer_id, o.rota_date)
+  })
+  res.json({ ok: true })
+})
+const skipRota = (c, userId, customerId, day) => c.query(
+  'insert into rota_skips (user_id, customer_id, rota_date) values ($1, $2, $3) on conflict do nothing', [userId, customerId, day])
+
+// Leave out one standing-order delivery that has not been made into an order yet: { customer_id, date }.
+router.post('/rota/skip', async (req, res) => {
+  const b = body(req)
+  const cid = idOf(b.customer_id, 'customer')
+  const day = date(b.date, 'Date')
+  await req.db.tx(async (c) => {
+    const { rowCount } = await c.query('select 1 from customers where id = $1 and user_id = $2 for update', [cid, req.auth.userId])
+    if (!rowCount) throw new HttpError(404, 'Customer not found.')
+    const { rowCount: made } = await c.query("select 1 from orders where user_id = $1 and customer_id = $2 and source = 'rota' and rota_date = $3", [req.auth.userId, cid, day])
+    if (made) throw new HttpError(409, 'This delivery is already an order. Delete that order instead.')
+    await skipRota(c, req.auth.userId, cid, day)
+  })
   res.json({ ok: true })
 })
 
@@ -363,19 +387,26 @@ router.post('/orders/:id/payments', async (req, res) => {
   })
   res.status(201).json({ ok: true, id: r.id, order: await loadOrder(req.db, req.auth.userId, oid) })
 })
-// One payment from a customer that covers several orders (a month's invoices paid in one transfer): pays off the oldest first.
+// One payment from a customer that covers several orders (a month's invoices paid in one transfer): pays off the oldest first, the last one
+// in part if the money runs out. `order_ids` limits it to the invoices the customer said they were paying (still oldest first among those).
 router.post('/customers/:id/payments', async (req, res) => {
   const cid = idOf(req.params.id, 'customer')
+  const only = body(req).order_ids
+  if (only != null && (!Array.isArray(only) || only.length > 1000)) throw new HttpError(400, 'order_ids must be a list.')
+  const picked = only?.length ? new Set(only.map((x) => idOf(x, 'order'))) : null
   const v = parseFields(PAYMENT_FIELDS, body(req), { partial: false })
   const paid = await req.db.tx(async (c) => {
     const { rowCount } = await c.query('select 1 from customers where id = $1 and user_id = $2', [cid, req.auth.userId])
     if (!rowCount) throw new HttpError(404, 'Customer not found.')
     await c.query('select 1 from orders where customer_id = $1 and user_id = $2 order by id for update', [cid, req.auth.userId])
-    const { rows: due } = await c.query(
+    const { rows: unpaid } = await c.query(
       `select t.order_id, t.delivery_date::text as delivery_date, t.balance_owed::float8 as owed, o.invoice_ref
          from order_totals t join orders o on o.id = t.order_id and o.user_id = t.user_id
         where t.customer_id = $1 and t.balance_owed > 0.004 order by t.delivery_date, t.order_id`, [cid])
+    const due = picked ? unpaid.filter((d) => picked.has(d.order_id)) : unpaid
+    if (picked && due.length !== picked.size) throw new HttpError(409, 'One of the invoices you picked is already paid, or is not this customer’s. Refresh and choose again.')
     const total = pence(due.reduce((a, d) => a + pence(d.owed), 0))
+    if (picked && v.amount > total + 0.001) throw new HttpError(409, `The invoices you picked only come to ${total.toFixed(2)}. Pick more, or lower the amount.`)
     if (v.amount > total + 0.001) throw new HttpError(409, total > 0 ? `This customer only owes ${total.toFixed(2)}.` : 'This customer does not owe anything.')
     let left = pence(v.amount)
     const out = []
@@ -402,10 +433,11 @@ router.delete('/order-payments/:id', async (req, res) => {
 const addDays = (iso, n) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
 
 /**
- * POST /orders/generate { from, to }  (at most 62 days)
+ * POST /orders/generate { from, to, customer_id?, include_deleted? }  (at most 62 days)
  * For every date in the range, creates one order per regular customer whose rota lines fall due that day. Dates that already
  * have a rota order for that customer are skipped, so it is safe to run again. A line with no price gets price 0 and the whole
- * order is saved as a draft (listed in missing_prices) rather than inventing a price.
+ * order is saved as a draft (listed in missing_prices) rather than inventing a price. Deliveries the user deleted stay deleted
+ * (counted in skipped_deleted) unless include_deleted is true. customer_id makes just that customer's orders.
  */
 router.post('/orders/generate', async (req, res) => {
   const b = body(req)
@@ -413,19 +445,24 @@ router.post('/orders/generate', async (req, res) => {
   const to = date(b.to, 'To')
   if (to < from) throw new HttpError(400, 'To cannot be before From.')
   if (addDays(from, 62) < to) throw new HttpError(400, 'Generate at most 62 days at a time.')
+  const only = optId(b.customer_id, 'customer')
   const result = await req.db.tx(async (c) => {
     const settings = await loadSettings(c, req.auth.userId)
+    const range = 'user_id = $1 and rota_date between $2::date and $3::date and ($4::bigint is null or customer_id = $4)'
+    if (b.include_deleted === true) await c.query(`delete from rota_skips where ${range}`, [req.auth.userId, from, to, only])
+    const { rows: [{ deleted }] } = await c.query(`select count(*)::int as deleted from rota_skips where ${range}`, [req.auth.userId, from, to, only])
     const { rows: [{ n }] } = await c.query(
       `select count(*)::int as n from customer_rota r join customers cu on cu.id = r.customer_id and cu.user_id = r.user_id
-        where r.user_id = $1 and cu.active and r.cycle <> 'every' and (r.valid_to is null or r.valid_to >= $2) and r.valid_from <= $3`,
-      [req.auth.userId, from, to])
+        where r.user_id = $1 and cu.active and r.cycle <> 'every' and (r.valid_to is null or r.valid_to >= $2) and r.valid_from <= $3
+          and ($4::bigint is null or r.customer_id = $4)`,
+      [req.auth.userId, from, to, only])
     if (n > 0 && !settings.rota_week1_start) {
       throw new HttpError(400, 'Some customers are on alternate weeks. Set which week is week 1 (rota_week1_start) in settings first.')
     }
     const created = []
     let skipped = 0
     for (let d = from; d <= to; d = addDays(d, 1)) {
-      const { rows: due } = await c.query('select customer_id, crop_id, product_id, qty, unit from rota_due($1::date)', [d])
+      const { rows: due } = await c.query('select customer_id, crop_id, product_id, qty, unit from rota_due($1::date) where $2::bigint is null or customer_id = $2', [d, only])
       const byCustomer = new Map()
       for (const r of due) {
         const k = String(r.customer_id)
@@ -463,9 +500,9 @@ router.post('/orders/generate', async (req, res) => {
         created.push({ id: ins.id, customer_id: Number(cust), delivery_date: d, status: draft ? 'draft' : 'confirmed', missing_prices: missing, missing_product_prices: missingProducts, notes })
       }
     }
-    return { created, skipped }
+    return { created, skipped, deleted }
   })
-  res.status(201).json({ ok: true, created: result.created.length, skipped_existing: result.skipped, orders: result.created })
+  res.status(201).json({ ok: true, created: result.created.length, skipped_existing: result.skipped, skipped_deleted: result.deleted, orders: result.created })
 })
 
 // ---- cost snapshots ------------------------------------------------------------------------
