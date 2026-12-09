@@ -1,3 +1,13 @@
+# Back up ONLY the web app code. Everything else in this folder
+# (Claude memory system, planning, context, launcher app) stays local.
+/*
+!/.gitignore
+!/backup.sh
+!/BACKEND.md
+!/outputs/
+/outputs/*
+!/outputs/web/
+
 # Secrets: never commit these
 .env
 .env.*
