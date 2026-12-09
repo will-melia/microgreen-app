@@ -1,0 +1,31 @@
+import 'dotenv/config'
+
+const env = process.env
+export const prod = env.NODE_ENV === 'production'
+
+export const config = {
+  prod,
+  test: env.NODE_ENV === 'test',
+  // The single browser-facing origin (the Vite dev server proxies /api to Express in dev).
+  appOrigin: (env.APP_ORIGIN || 'http://localhost:5173').replace(/\/$/, ''),
+  issuer: env.AUTH_ISSUER || 'microgreen-app',
+  audience: env.AUTH_AUDIENCE || 'microgreen-app',
+  accessTtlSec: 10 * 60,                  // short: access tokens are stateless
+  refreshIdleSec: 14 * 24 * 3600,         // sliding window
+  refreshAbsoluteSec: 30 * 24 * 3600,     // hard cap per login session
+  refreshGraceSec: 10,                    // tolerate concurrent tabs re-using a just-rotated token
+  inviteTtlSec: 7 * 24 * 3600,
+  resetTtlSec: 30 * 60,
+  verifyTtlSec: 24 * 3600,
+  // Anyone can sign up (email-verified). On by default; set OPEN_REGISTRATION=false to close it. Read live so tests can flip it.
+  get openRegistration() { return process.env.OPEN_REGISTRATION !== 'false' },
+  maxFailedLogins: 8,
+  lockoutSec: 15 * 60,
+  cookieName: 'mg_refresh',
+  rateLimit: env.NODE_ENV !== 'test',
+  trustProxy: env.TRUST_PROXY,            // e.g. "1" behind one reverse proxy / Cloudflare tunnel
+  google: {
+    clientId: env.GOOGLE_CLIENT_ID,
+    clientSecret: env.GOOGLE_CLIENT_SECRET,
+  },
+}

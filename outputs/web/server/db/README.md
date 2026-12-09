@@ -1,0 +1,33 @@
+# Database map
+
+Apply with `npm run db:migrate` (files run in name order, all idempotent, one advisory lock so two runs cannot collide).
+**One login = one farm.** Every data table has `user_id` and is erased with the user. The only shared rows are catalogue crops (`crops.user_id is null`).
+
+| File | Tables / views / functions |
+|---|---|
+| `00_functions.sql` | `app_user()`, `touch_updated_at()`, `rota_week_of()` |
+| `01_auth.sql` | users, oauth_identities, refresh_tokens, invites, password_resets, registrations, audit_log (account data: **no access for the app role**) |
+| `02_profile.sql` | farm_profile (1 per user), farm_staff (names only), user_settings |
+| `03_crops.sql` | crops (catalogue + own), mix_components, `crop_visible()` |
+| `04_grow.sql` | planting_guide → plantings → harvests / discards → user_crop_stats |
+| `05_costs.sql` | cost_settings, cost_items → purchases / recipe_lines (dated, no overlapping lines per ingredient) / equipment_assets / overheads; views item_unit_costs, recipe_line_costs, crop_consumable_cost_per_tray, tray_depreciation_per_use, daily_overhead_costs; `item_unit_cost_asof()` |
+| `06_seed.sql` | seed_batches (optional link to a purchase); adds plantings.seed_batch_id |
+| `07_sales.sql` | customers, prices, pack_weights, customer_rota, orders → order_lines / order_payments; views order_totals, customer_sales, weekly_sales (week × customer), weekly_sales_by_crop (week × crop); `price_for()`, `rota_due()` |
+| `08_experiments.sql` | experiments → experiment_trays |
+| `09_billing.sql` | subscriptions (free/paid), token_ledger (append-only), `token_balance()`. Account data: no access for the app role |
+| `10_security.sql` | role `microgreen_app`, grants, row-level security policies |
+
+## How links stay inside one user
+Child rows reference parents by `(id, user_id)` (e.g. `harvests → plantings`, `orders → customers`), so a row can never point at another
+user's parent. Crops are referenced by id only, so row-level security checks `crop_visible(crop_id)` on every write (catalogue or own crops only).
+
+## How data is kept private
+The API runs each request as role `microgreen_app` with `app.user_id` set (`server/db.js`, `asUser` / `req.db`). Policies are
+`user_id = app_user()` on every data table. Views filter by `app_user()` themselves (Postgres 14 views would otherwise skip row-level security).
+`security.test.js` fails if a table with a `user_id` is added without being listed in `10_security.sql`.
+
+## Single sources of truth
+- Seed cost: a seed batch linked to a purchase reads size and price from it.
+- Seed rate (g/tray): planting's own → batch → planting guide → logged average.
+- Per-tray costs, balances owed, yields and totals are always derived, never typed in.
+- Which weeks are rota week 1/2: `user_settings.rota_week1_start`.

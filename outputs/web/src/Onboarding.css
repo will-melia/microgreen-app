@@ -1,0 +1,31 @@
+.ob { font-family: system-ui, sans-serif; max-width: 600px; margin: 2.5rem auto; padding: 0 1rem 4rem; text-align: left; }
+.ob h1 { font-size: 1.7rem; line-height: 1.2; margin: 0 0 .25rem; }
+.ob .ob-sub { color: #666; margin: 0 0 1rem; }
+.ob-steps { display: flex; gap: 6px; margin: 0 0 1.25rem; padding: 0; list-style: none; }
+.ob-steps li { flex: 1; height: 6px; border-radius: 3px; background: #ddd; }
+.ob-steps li.done { background: #4a9d5b; }
+.ob-steps li.now { background: #2f7a40; }
+.ob-card { border: 1px solid #ddd; border-radius: 10px; padding: 1.1rem; display: grid; gap: 1rem; background: #fff; }
+.ob-card h2 { margin: 0; font-size: 1.15rem; }
+.ob-field { display: grid; gap: 4px; }
+.ob-field > span.ob-label { font-weight: 600; font-size: .92rem; }
+.ob-field input, .ob-field textarea, .ob-field select {
+  width: 100%; box-sizing: border-box; padding: .55rem .65rem; font: inherit; color: inherit;
+  border: 1px solid #bbb; border-radius: 6px; background: #fff;
+}
+.ob-field textarea { resize: vertical; min-height: 6rem; }
+.ob-field input:focus, .ob-field textarea:focus, .ob-field select:focus { outline: 2px solid #4a9d5b; outline-offset: 1px; }
+.ob-field.bad input, .ob-field.bad textarea { border-color: #b00020; background: #fff8f8; }
+.ob-hint { color: #666; font-size: .82rem; }
+.ob-error { color: #b00020; font-size: .85rem; }
+.ob-banner { border: 1px solid #e3a0a8; background: #fdecee; color: #8a0018; padding: .65rem .8rem; border-radius: 6px; }
+.ob-ok { border: 1px solid #a8d5b0; background: #eef8f0; color: #1f5a2c; padding: .65rem .8rem; border-radius: 6px; word-break: break-all; }
+.ob-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+.ob-person { display: grid; grid-template-columns: 1.2fr 1.2fr 1fr auto; gap: 6px; align-items: start; }
+.ob-person .ob-field { gap: 2px; }
+.ob-actions { display: flex; justify-content: space-between; gap: .5rem; margin-top: 1rem; }
+.ob-btn { font: inherit; padding: .55rem 1rem; border-radius: 6px; border: 1px solid #999; background: #fff; cursor: pointer; }
+.ob-btn.primary { background: #2f7a40; border-color: #2f7a40; color: #fff; font-weight: 600; }
+.ob-btn:disabled { opacity: .6; cursor: default; }
+.ob-btn.icon { padding: .5rem .65rem; }
+@media (max-width: 520px) { .ob-row2, .ob-person { grid-template-columns: 1fr; } }

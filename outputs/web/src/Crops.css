@@ -1,0 +1,12 @@
+.crops { text-align: left; }
+.crops-filters { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; }
+.crops-filters input, .crops-filters select { padding: 0.4rem 0.6rem; font: inherit; }
+.crops-filters input { flex: 1 1 200px; }
+.crops-scroll { overflow-x: auto; }
+.crops table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.crops th, .crops td { padding: 0.4rem 0.6rem; border-bottom: 1px solid #8884; text-align: left; }
+.crops tr.clickable { cursor: pointer; }
+.crops tr.clickable:hover { background: #8881; }
+.crops tr.detail td { background: #8881; font-size: 0.85rem; }
+.crops .tag { display: inline-block; margin-right: 0.25rem; padding: 0 0.5rem; border-radius: 999px; background: #d9770633; border: 1px solid #d97706; }
+.crops .muted { opacity: 0.6; font-size: 0.85rem; }

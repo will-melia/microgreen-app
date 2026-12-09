@@ -1,0 +1,53 @@
+import cookieParser from 'cookie-parser'
+import express from 'express'
+import helmet from 'helmet'
+import { config } from './config.js'
+import { pool } from './db.js'
+import { jwks } from './auth/keys.js'
+import { errorHandler } from './auth/middleware.js'
+import { router as authRouter } from './auth/routes.js'
+import { adminRouter } from './auth/admin.js'
+import { oauthRouter } from './auth/oauth.js'
+import { router as growRouter } from './grow.js'
+import { router as onboardingRouter } from './onboarding.js'
+import { router as settingsRouter } from './settings.js'
+import { router as cropsRouter } from './crops.js'
+import { router as costsRouter } from './costs.js'
+import { router as salesRouter } from './sales.js'
+import { router as ordersRouter } from './orders.js'
+import { router as reportsRouter } from './reports.js'
+import { router as experimentsRouter } from './experiments.js'
+import { router as billingRouter } from './billing.js'
+
+export function createApp() {
+  const app = express()
+  if (config.trustProxy) app.set('trust proxy', /^\d+$/.test(config.trustProxy) ? Number(config.trustProxy) : config.trustProxy)
+  app.disable('x-powered-by')
+  app.use(helmet())
+  app.use(express.json({ limit: '20kb' }))
+  app.use(cookieParser())
+
+  app.get('/.well-known/jwks.json', (_req, res) => res.json(jwks))
+  app.get('/api/health', async (_req, res) => {
+    try {
+      await pool.query('select 1')
+      res.json({ ok: true })
+    } catch {
+      res.status(500).json({ ok: false, error: 'Database unavailable.' })
+    }
+  })
+
+  app.use('/api/auth/oauth', oauthRouter)
+  app.use('/api/auth', authRouter)
+  app.use('/api/admin', adminRouter)
+  app.use('/api/onboarding', onboardingRouter)
+  app.use('/api/billing', billingRouter)
+  // Everything below needs a signed-in user and runs its queries as that user (req.db, row-level security).
+  // (reports before sales: /rota/week must win over /rota/:id)
+  for (const r of [settingsRouter, cropsRouter, growRouter, costsRouter, reportsRouter, salesRouter, ordersRouter, experimentsRouter]) {
+    app.use('/api', r)
+  }
+  app.use('/api', (_req, res) => res.status(404).json({ ok: false, error: 'Not found.' }))
+  app.use(errorHandler)
+  return app
+}
