@@ -1,3 +1,4 @@
+import { forecastSettings, readPredictions } from './planting-forecast/store.js'
 import { Router } from 'express'
 import { breakOn, loadBreaks, stopsGrowing } from './breaks.js'
 import { scoped } from './auth/middleware.js'
@@ -368,11 +369,15 @@ router.get('/sales/customers', upToDate, async (req, res) => {
 //   grams of each crop per delivery day (needs.js) -> trays (your logged average yield, or your own estimate until a harvest has been weighed)
 //   -> sow date = cutting day minus days to harvest (planting guide, else your logged average).
 // Anything it cannot work out is listed under `missing` instead of being guessed. Trays already sown for it are subtracted.
-export async function forecast(db, userId, from, to, { forBreak = null, includeUncovered = true } = {}) {
+export async function forecast(db, userId, from, to, { forBreak = null, includeUncovered = true, details = false, includePredictions = true, predictionStatus = null } = {}) {
+  const now = todayIso()
   const settings = await loadSettings(db, userId)
+  const expected = settings.forecast_enabled && includePredictions
+    ? predictionStatus ?? await readPredictions(db, userId, await forecastSettings(db, userId, settings), now, from, to)
+    : null
   const crops = await cropFacts(db, userId)
   const [{ needs, missing: gaps }, { rows: sown }, breaks] = await Promise.all([
-    cropNeeds(db, userId, from, to, crops, { byCustomer: forBreak != null }),
+    cropNeeds(db, userId, from, to, crops, { byCustomer: forBreak != null || details, details, predictions: expected?.rows }),
     db.query(
       `select p.crop_id, p.sown_on::text as sown_on, sum(p.trays - coalesce(h.t, 0) - coalesce(x.t, 0))::int as trays
          from plantings p
@@ -395,37 +400,49 @@ export async function forecast(db, userId, from, to, { forBreak = null, includeU
   const yours = new Map(changed.map((x) => [`${x.crop_id}|${x.day}`, x.trays]))
   // Check the cut the delivery would have needed before the empty farm moved it to an earlier day.
   const plannedCuts = unattended.length ? await loadMoves(db, userId, 'harvest', { ignoreUnattended: true }) : cutMoves
-  const now = todayIso()
   const groups = new Map()
   // Harvest days in a row (Wednesday, Thursday, Friday) are one run: a tray ready on the first of them is still good on the last, so
   // one batch covers every delivery cut in that run, sown for the first of those days that has an order.
   const runOf = (day) => { if (cut.length && cut.length < 7) while (cut.includes(isoDow(addDays(day, -1)))) day = addDays(day, -1); return day }
   const firstCut = new Map()
   for (const n of needs) {
+    if (n.prediction) continue
     const c = cutFor(n.date, cut, ahead), k = `${n.crop_id}|${runOf(c)}`
     if (!firstCut.has(k) || c < firstCut.get(k)) firstCut.set(k, c)
   }
-  const batchDay = (cid, delivery) => { const c = cutFor(delivery, cut, ahead); return firstCut.get(`${cid}|${runOf(c)}`) ?? c }
+  const expectedCut = new Map(firstCut)
   for (const n of needs) {
-    const { crop_id: cid, date: d, was, grams, customer_id } = n
+    if (!n.prediction) continue
+    const c = cutFor(n.date, cut, ahead), k = `${n.crop_id}|${runOf(c)}`
+    if (!expectedCut.has(k) || c < expectedCut.get(k)) expectedCut.set(k, c)
+  }
+  const batchDay = (cid, delivery, predicted) => {
+    const c = cutFor(delivery, cut, ahead)
+    return (predicted ? expectedCut : firstCut).get(`${cid}|${runOf(c)}`) ?? c
+  }
+  for (const n of needs) {
+    const { crop_id: cid, date: d, was, grams, customer_id, prediction, order_id } = n
     const days = crops.get(cid)?.days
     if (days == null) { note(missing.days_to_harvest, cid); continue }
     const harvestBy = cutFor(d, cut, ahead, cutMoves)
     // the sowing day comes from your usual harvest days: moving a harvest for once does not move the sowing
-    const sowFor = (delivery) => latestOnOrBefore(addDays(batchDay(cid, delivery), -Math.round(days)), crops.get(cid)?.sow_day ? [crops.get(cid).sow_day] : settings.planting_days)
+    const sowFor = (delivery) => latestOnOrBefore(addDays(batchDay(cid, delivery, prediction), -Math.round(days)), crops.get(cid)?.sow_day ? [crops.get(cid).sow_day] : settings.planting_days)
     let usual = sowFor(d)
     // an order moved a few days is still the same sowing, if that has been done (or it is too late for another)
     if (was && Math.abs(daysBetween(was, d)) <= 3 && (sowFor(was) <= now || usual <= now)) usual = sowFor(was)
     const sowBy = sowMoves.get(usual) ?? usual
     const gk = `${cid}|${sowBy}`
     const firstCutOn = cutDayOf(n, cut, ahead, plannedCuts, now)
-    if (!groups.has(gk)) groups.set(gk, { firstCutOn, jobs: [], item: { crop_id: cid, crop_name: crops.get(cid).name, sow_by: sowBy, plan_days: [], days_to_harvest: Math.round(days), grams_needed: 0, deliveries: [] } })
+    if (!groups.has(gk)) groups.set(gk, { firstCutOn, jobs: [], item: { crop_id: cid, crop_name: crops.get(cid).name, sow_by: sowBy, plan_days: [], days_to_harvest: Math.round(days), grams_needed: 0, expected_grams: 0, deliveries: [] } })
     const batch = groups.get(gk), g = batch.item
     if (firstCutOn < batch.firstCutOn) batch.firstCutOn = firstCutOn
-    if (forBreak && d > forBreak.last_day) batch.jobs.push({ customer_id, date: d, crop_name: g.crop_name })
+    if (forBreak && !prediction && d > forBreak.last_day) batch.jobs.push({ customer_id, date: d, crop_name: g.crop_name })
     if (!g.plan_days.includes(usual)) g.plan_days.push(usual)
     g.grams_needed += grams
-    g.deliveries.push({ date: d, harvest_by: harvestBy, grams })
+    if (prediction) g.expected_grams += grams
+    g.deliveries.push({ date: d, harvest_by: harvestBy, grams,
+      ...(prediction ? { prediction } : {}),
+      ...(details && !prediction ? { customer_id, order_id: order_id ?? null } : {}) })
   }
   const cannot_grow = [], affectedDeliveries = []
   for (const [k, { firstCutOn, jobs, item: g }] of groups) {
@@ -440,7 +457,11 @@ export async function forecast(db, userId, from, to, { forBreak = null, includeU
   const short = new Map()
   for (const [k, { item: g }] of groups) {
     const y = crops.get(g.crop_id).g_per_tray
-    g.planned_trays = y ? traysFor(g.grams_needed, y) : null
+    g.confirmed_trays = y ? traysFor(g.grams_needed - g.expected_grams, y) : null
+    g.expected_trays = y ? traysFor(g.grams_needed, y) - g.confirmed_trays : null
+    g.spare_trays = y ? traysFor(g.grams_needed + g.expected_grams * settings.forecast_margin / 100, y)
+      - g.confirmed_trays - g.expected_trays : null
+    g.planned_trays = y ? g.confirmed_trays + g.expected_trays + g.spare_trays : null
     // your own number for this sowing, if you changed it
     const set = g.plan_days.filter((d) => yours.has(`${g.crop_id}|${d}`))
     g.changed = y != null && set.length > 0
@@ -466,7 +487,12 @@ export async function forecast(db, userId, from, to, { forBreak = null, includeU
     const y = crops.get(g.crop_id).g_per_tray
     if (!y) { note(missing.yield, g.crop_id); items.push({ ...g, yield_g_per_tray: null, yield_estimated: false, already_sown: 0, trays_to_sow: null }); continue }
     const have = cover.get(`${g.crop_id}|${g.sow_by}`)
-    items.push({ ...g, yield_g_per_tray: y, yield_estimated: crops.get(g.crop_id).estimated, already_sown: have, trays_to_sow: Math.max(0, g.trays_needed - have) })
+    const remaining = Math.max(0, g.trays_needed - have)
+    const confirmed = Math.min(remaining, Math.max(0, g.confirmed_trays - have))
+    const expectedToSow = Math.min(remaining - confirmed, Math.max(0, g.confirmed_trays + g.expected_trays - have - confirmed))
+    const spare = g.expected_grams > 0 ? remaining - confirmed - expectedToSow : 0
+    items.push({ ...g, yield_g_per_tray: y, yield_estimated: crops.get(g.crop_id).estimated, already_sown: have, trays_to_sow: remaining,
+      confirmed_to_sow: remaining - expectedToSow - spare, expected_to_sow: expectedToSow, spare_to_sow: spare })
   }
   items.sort((a, b) => a.sow_by.localeCompare(b.sow_by) || a.crop_name.localeCompare(b.crop_name))
   cannot_grow.sort((a, b) => a.sow_by.localeCompare(b.sow_by) || a.crop_name.localeCompare(b.crop_name))
@@ -478,6 +504,7 @@ export async function forecast(db, userId, from, to, { forBreak = null, includeU
   return {
     from, to, items, cannot_grow, missing, complete: Object.values(missing).every((v) => (Array.isArray(v) ? v.length === 0 : !v)),
     ...(forBreak ? { affectedDeliveries } : {}),
+    ...(details && expected ? { prediction_status: { state: expected.state, last_updated: expected.last_updated } } : {}),
     uncovered: includeUncovered && from <= now && now <= to ? await uncovered(db, userId, now, breaks) : [],
   }
 }
@@ -487,7 +514,7 @@ router.get('/forecast', upToDate, async (req, res) => {
   const to = req.query.to ? date(req.query.to, 'to') : addDays(from, 13)
   if (to < from) throw new HttpError(400, 'to cannot be before from.')
   if (daysBetween(from, to) > 62) throw new HttpError(400, 'Forecast at most 62 days at a time.')
-  res.json({ ok: true, ...(await forecast(req.db, req.auth.userId, from, to)) })
+  res.json({ ok: true, ...(await forecast(req.db, req.auth.userId, from, to, { details: req.query.details === '1' })) })
 })
 
 // ---- harvest plan --------------------------------------------------------------------------------------------------

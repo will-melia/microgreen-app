@@ -1,0 +1,13 @@
+.forecast-panels { display: grid; gap: .8rem; }
+.forecast-actions { flex-wrap: wrap; gap: .45rem; }
+.forecast-actions p { margin: 0; }
+.prediction-day + .prediction-day { margin-top: .9rem; }
+.prediction-day h3 { margin: .45rem 0; font-size: .95rem; }
+.prediction-line { flex-wrap: wrap; }
+.prediction-line .forecast-actions { margin-left: auto; }
+.forecast-short { color: var(--bad); font-weight: 700; }
+.sow-list .sow-why {
+  display: flex; align-items: center; gap: .6rem; width: 100%; padding: 0;
+  text-align: left; color: inherit; background: transparent; border: 0; cursor: pointer;
+}
+.sow-why small { display: block; color: var(--muted); }

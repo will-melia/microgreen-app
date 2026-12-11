@@ -3,6 +3,8 @@ import { rateLimit } from 'express-rate-limit'
 import { config } from './config.js'
 import { noStore, scoped } from './auth/middleware.js'
 import { HttpError } from './auth/validate.js'
+import { forecastConversation } from './planting-forecast/agent.js'
+import { todayIso } from './dates.js'
 
 // The assistant's chat. One question in, the answer streamed back as plain text, as the browser (src/agent.js) expects.
 // For now it is only the model: no farm context, no memory and no tools (see outputs/agent/PLAN.md for what comes next).
@@ -15,8 +17,8 @@ const MAX_TURN = 1500                 // characters kept of each earlier turn
 
 const SYSTEM = `You are the assistant inside a small microgreens farm's management app.
 You are talking to the farm's owner or a member of their team, usually while busy, so be brief, warm and practical.
-Right now you cannot see the farm's records and you cannot change anything in the app: you cannot log harvests, record payments, change orders or book time away yet.
-If asked to do any of that, or asked about their own orders, trays, customers or money, say plainly that you cannot do it yet. Never pretend to have done something, and never make up farm figures.
+You cannot log harvests, record payments, change real orders or book farm time off. Where forecast tools are attached, you can read and adjust the planting forecast.
+Outside the planting forecast you cannot look up farm records. If asked for those records or changes, explain what you can do. Never pretend to have done something, and never make up farm figures.
 You can still help with growing, planning, pricing, writing a message to a customer, or thinking something through.
 Write in British English. Answer in short paragraphs. You may use **bold** and lists with "- " at the start of each line. Do not use headings, tables, numbered markdown or code blocks.`
 
@@ -42,14 +44,18 @@ router.post('/agent/chat', limit, async (req, res) => {
 
   const ctl = new AbortController()
   res.on('close', () => { if (!res.writableEnded) ctl.abort() })   // the browser pressed Stop or went away
+  const signal = AbortSignal.any([ctl.signal, AbortSignal.timeout(90_000)])
+  const messages = [{ role: 'system', content: SYSTEM }, ...earlier, { role: 'user', content: message }]
   let up
   try {
+    const forecastReply = await forecastConversation(req, { key, model: MODEL, messages, message, signal, today: todayIso() })
+    if (forecastReply != null) { res.type('text/plain').send(forecastReply); return }
     up = await fetch(process.env.OPENROUTER_URL || 'https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST', signal: AbortSignal.any([ctl.signal, AbortSignal.timeout(90_000)]),
+      method: 'POST', signal,
       headers: { 'content-type': 'application/json', authorization: `Bearer ${key}`, 'x-title': 'Microgreen app' },
       body: JSON.stringify({
         model: MODEL, stream: true, max_tokens: 1500,
-        messages: [{ role: 'system', content: SYSTEM }, ...earlier, { role: 'user', content: message }],
+        messages,
         reasoning: { exclude: true },
         // no training on the farm's words, and only providers that keep nothing
         provider: { zdr: true, data_collection: 'deny', require_parameters: true },

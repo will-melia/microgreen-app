@@ -164,7 +164,7 @@ router.delete('/guide/:cropId', async (req, res) => {
 // ---- planting log --------------------------------------------------------------------------
 const PLANTING_SELECT = `
   select p.id, p.crop_id, c.name as crop_name, p.sown_on, p.trays, p.seed_g_per_tray, p.medium, p.notes,
-         p.seed_batch_id, sb.batch_ref as seed_batch_ref,
+         p.seed_batch_id, sb.batch_ref as seed_batch_ref, p.forecast_surplus,
          p.tray_cost::float8 as tray_cost, (p.tray_cost * p.trays)::float8 as total_cost, p.cost_logged_at, p.cost_snapshot->'missing' as cost_missing,
          coalesce(h.trays, 0)::int as trays_harvested, coalesce(h.unweighed, 0)::int as trays_unweighed, p.auto_harvest, p.held_from::text as held_from,
          coalesce(x.trays, 0)::int as trays_discarded,
@@ -192,7 +192,7 @@ router.get('/plantings', upToDate, async (req, res) => {
 
 /** The parts of a sowing as sent. Left out altogether = filled in from the planting guide and the seed on the shelf; null = left blank. */
 export function sowingOf(b) {
-  const out = { trays: int(b.trays, 'Trays'), notes: text(b.notes, 'Notes', 2000) }
+  const out = { trays: int(b.trays, 'Trays'), notes: text(b.notes, 'Notes', 2000), forecastSurplus: b.forecast_surplus === true }
   if ('seed_g_per_tray' in b) out.seed = num(b.seed_g_per_tray, 'Seed per tray (g)', { min: 0, max: 5000, exclusiveMin: true })
   if ('medium' in b) out.medium = text(b.medium, 'Medium', 100)
   if ('seed_batch_id' in b) out.batchId = optId(b.seed_batch_id, 'seed batch')
@@ -208,7 +208,7 @@ export function sownOnOf(v) {
 /** Write down one sowing (inside a transaction). `g` is what sowingOf returned. */
 export async function sowOne(c, userId, cropId, sownOn, g) {
   await c.query("select pg_advisory_xact_lock(hashtext('sow:' || $1))", [userId])      // a double press is two requests: one at a time
-  const { trays, notes } = g
+  const { trays, notes, forecastSurplus = false } = g
   const batchId = g.batchId !== undefined ? g.batchId : await nextBag(c, userId, cropId)
   let { seed, medium } = g
   if (seed === undefined || medium === undefined) {
@@ -224,17 +224,18 @@ export async function sowOne(c, userId, cropId, sownOn, g) {
     `select id, trays from plantings
       where user_id=$1 and crop_id=$2 and sown_on=$3 and trays + $4 <= 10000 and seed_g_per_tray is not distinct from $5::numeric
         and medium is not distinct from $6::text and notes is not distinct from $7::text and seed_batch_id is not distinct from $8::bigint
+        and forecast_surplus = $9
       order by id limit 1 for update`,
-    [userId, cropId, sownOn, trays, seed, medium, notes, batchId])
+    [userId, cropId, sownOn, trays, seed, medium, notes, batchId, forecastSurplus])
   if (same) {
     await c.query('update plantings set trays = trays + $3 where id=$1 and user_id=$2', [same.id, userId, trays])
     await logPlantingCost(c, userId, same.id, { basis: 'logged late' })               // only fills in a cost that was missing
     return { id: same.id, trays: same.trays + trays, merged: true, seed_batch_id: batchId, started_bag: started }
   }
   const { rows: [r] } = await c.query(
-    `insert into plantings (user_id, crop_id, sown_on, trays, seed_g_per_tray, medium, notes, seed_batch_id)
-     values ($1,$2,$3,$4,$5,$6,$7,$8) returning id`,
-    [userId, cropId, sownOn, trays, seed, medium, notes, batchId])
+    `insert into plantings (user_id, crop_id, sown_on, trays, seed_g_per_tray, medium, notes, seed_batch_id, forecast_surplus)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
+    [userId, cropId, sownOn, trays, seed, medium, notes, batchId, forecastSurplus])
   await logPlantingCost(c, userId, r.id)          // what a tray cost on the day it was sown, written down now
   return { id: r.id, trays, merged: false, seed_batch_id: batchId, started_bag: started }
 }

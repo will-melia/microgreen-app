@@ -12,6 +12,7 @@ import MoveDay from './MoveDay.jsx'
 import { BreakBanner, HeldTrays, useEmptyFarm } from './Breaks.jsx'
 import { NO_WEIGHT, Weight, readWeight } from './Weight.jsx'
 import { WeekTag, useTags } from './WeekTag.jsx'
+import PlantingForecast from './PlantingForecast.jsx'
 import './Trays.css'
 
 // The shelves, in the order the trays are grown (sown + growing days). Each tile is the tray as it looks today: covered while it is in the dark, then
@@ -48,7 +49,8 @@ export default function Trays() {
 
 /** "Wed 16: 1 for orders (early)", the first cuts the plan takes from a batch. */
 function planWords(g) {
-  if (!g.planned.length) return g.is_ready ? 'No cut planned' : null
+  if (!g.planned.length) return g.expired_forecast_trays ? plural(g.expired_forecast_trays, 'forecast tray') + ' past the last cutting day'
+    : g.is_ready ? 'No cut planned' : null
   const one = (c) => {
     const when = c.day === isoToday() ? 'Today' : fmtDay(c.day)
     const whole = !c.trays ? '' : c.ordered === c.trays ? `${c.trays} for orders` : c.ordered ? `${c.trays} (${c.ordered} for orders)` : `${c.trays} on last cutting day`
@@ -202,6 +204,10 @@ export function ToSow() {
   const add = useAdd()
   const { res, rows, tooLate, missing, uncovered } = useSowPlan()
   const [move, setMove] = useState(null)                                     // the sowing day being moved
+  const [whyKey, setWhyKey] = useState(null)
+  const prediction = useResource(keys.plantingForecast)
+  const why = rows.find((r) => whyKey === r.crop_id + '|' + r.day)
+  const showBreakdown = prediction.data?.settings.enabled
   const bags = useResource(keys.seed).data?.batches ?? NONE
   const today = isoToday()
   const days = [...groupBy(rows, (r) => r.day)]
@@ -218,7 +224,7 @@ export function ToSow() {
   const gaps = Object.entries(missing ?? {}).flatMap(([k, list]) => (Array.isArray(list) ? list.map((m) => ({ k, m })) : []))
   return (
     <>
-      <Head title="To sow" sub={<span className="hide-s">From your orders and standing orders, six weeks ahead.</span>}><Tabs of="/trays" /></Head>
+      <Head title="To sow" sub={<span className="hide-s">Your sowing plan, six weeks ahead.</span>}><Tabs of="/trays" /></Head>
       <Wait res={res} />
       <BreakBanner from={today} to={addDays(today, 41)} />
       {guessed.length > 0 && <p className="say mb"><Icon name="note" /><span>Trays worked out from your estimated yields: {guessed.join(', ')}. Weigh a harvest and the real figure takes over.</span><Link to="/crops">Change</Link></p>}
@@ -236,12 +242,17 @@ export function ToSow() {
           <Panel key={d} tone="sow" icon="sow" title={dayName(d)} className={d === today ? 'now' : ''}
             aside={<span className="row" style={{ gap: 6 }}>{d === today ? <Btn className="small" kind="tone" icon="check" onClick={() => sow(list)}>All sown</Btn> : <span className="muted mono">{plural(sum(list, (r) => r.trays), 'tray')}</span>}<button type="button" className="icon-btn" onClick={() => setMove(d)}><Icon name="calendar" label={`Change the day: ${fmtDay(d)}`} /></button></span>}>
             {list.some((r) => r.closed) && <p className="say warn"><Icon name="alert" />You are not sowing on {fmtDay(d)}. Move the day, sow early, or take it off.</p>}
-            <ul className="sow-list">{list.map((r) => <li key={r.crop_id} title={`For ${[...new Set(r.deliveries.map((x) => fmtDay(x.date)))].join(', ')}`}><CropArt id={r.crop_id} size={40} /><span className="grow"><b>{shortName(r.crop_name)}</b><WeekTag tag={tagFor(r.crop_id, d)} before="For " /></span><span className="mono">{r.trays}</span></li>)}</ul>
+            <ul className="sow-list">{list.map((r) => <li key={r.crop_id}><button type="button" className="sow-why" onClick={() => setWhyKey(r.crop_id + '|' + r.day)} aria-label={`Why sow ${shortName(r.crop_name)}?`}>
+              <CropArt id={r.crop_id} size={40} /><span className="grow"><b>{shortName(r.crop_name)}</b><WeekTag tag={tagFor(r.crop_id, d)} before="For " />
+                {showBreakdown && <small>{sum(r.parts, (p) => p.confirmed_to_sow ?? 0)} confirmed · {sum(r.parts, (p) => p.expected_to_sow ?? 0)} expected · {sum(r.parts, (p) => p.spare_to_sow ?? 0)} spare</small>}</span>
+              <span className="mono">{r.trays}</span>
+            </button></li>)}</ul>
           </Panel>
         ))}
       </div>; return i && cards ? <More key="later" open={!soon.length || innerWidth > 760} label={`Later (${plural(set.length, 'sowing day')})`}>{cards}</More> : cards })}
       {!uncovered && tooLate.length > 0 && <More label={`Too late to sow for (${tooLate.length})`}><ul className="rows tight">{tooLate.map((i) => <li key={`${i.crop_id}${i.sow_by}`}><CropArt id={i.crop_id} size={34} /><span className="grow"><b>{shortName(i.crop_name)}</b><small>{plural(i.trays_to_sow, 'tray')} short for {[...new Set(i.deliveries.map((x) => fmtDay(x.date)))].join(', ')}</small></span><small>needed sowing {fmtDay(i.sow_by)}</small></li>)}</ul></More>}
       {gaps.length > 0 && <More open label={`Left out of the plan (${gaps.length})`}><ul className="rows tight">{gaps.map(({ k, m }, i) => <li key={i}><Icon name="alert" /><span className="grow"><b>{shortName(GAPS[k][1](m))}</b> {GAPS[k][2]}</span><Link className="btn small" to={GAPS[k][0]}>Fix</Link></li>)}</ul></More>}
+      <PlantingForecast resource={prediction} why={why} closeWhy={() => setWhyKey(null)} />
     </>
   )
 }
