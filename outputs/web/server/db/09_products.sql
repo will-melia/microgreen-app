@@ -154,6 +154,8 @@ language sql stable as $$
      and r.weekday = extract(isodow from p_date)::int
      and r.valid_from <= p_date and (r.valid_to is null or r.valid_to >= p_date)
      and not exists (select 1 from rota_skips k where k.user_id = r.user_id and k.customer_id = r.customer_id and k.rota_date = p_date)
+     and not exists (select 1 from breaks b where b.user_id = r.user_id and b.delivering and (b.customer_id is null or b.customer_id = r.customer_id)
+                        and p_date between b.first_day and b.last_day)
      and (r.cycle = 'every'
           or (s.rota_week1_start is not null and r.cycle = 'week' || rota_week_of(p_date, s.rota_week1_start)::text))
 $$;

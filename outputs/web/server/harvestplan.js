@@ -18,14 +18,14 @@ export const cuttingDays = (s) => (s.harvest_days?.length ? s.harvest_days : s.d
 const isCut = (d, cut) => !cut.length || cut.includes(isoDow(d))
 /** `moves` = one-off changes, Map usual day -> the day it happens instead (days.js). */
 const NO_MOVES = new Map()
-const isCutDay = (d, cut, moves) => [...moves.values()].includes(d) || (!moves.has(d) && isCut(d, cut))
+const isCutDay = (d, cut, moves) => !moves.shut?.(d) && ([...moves.values()].includes(d) || (!moves.has(d) && isCut(d, cut)))
 export const latestOnOrBefore = (d, weekdays) => { while (!isCut(d, weekdays)) d = addDays(d, -1); return d }
 /** The day a delivery is cut: the latest cutting day up to it, or up to the day before it when you cut ahead. */
 export function cutFor(delivery, cut, ahead = 0, moves = NO_MOVES) {
   const limit = addDays(delivery, -ahead)
   const usual = latestOnOrBefore(limit, cut), moved = moves.get(usual) ?? usual
-  if (moved <= delivery) return moved
-  let d = limit                                   // moved to after this delivery has gone out: the harvest before it has to do
+  if (moved <= delivery && !moves.shut?.(moved)) return moved
+  let d = limit                                   // moved to after this delivery has gone out, or closed: the harvest before it has to do
   while (!isCutDay(d, cut, moves)) d = addDays(d, -1)
   return d
 }
@@ -88,7 +88,8 @@ export function planHarvest({ cut, ahead = 0, moves = NO_MOVES, from, to, sowing
     const items = []
     for (const crop_id of ids) {
       const wants = needOn.get(`${crop_id}|${d}`) ?? [], done = cutOn.get(`${crop_id}|${d}`) ?? []
-      const open = (shelf.get(crop_id) ?? []).filter((s) => s.opens_on <= d && trays(s) > 0)
+      // a sowing that was ready while you were closed is never written down by itself: it waits until you say what happened
+      const open = (shelf.get(crop_id) ?? []).filter((s) => s.opens_on <= d && trays(s) > 0 && !(passed && s.held_from && d >= s.held_from))
       if (!open.length && !wants.length) continue
       const crop = crops.get(crop_id), g = crop?.g_per_tray ?? null
       const grams = total(wants, (n) => n.grams), already = total(done, (h) => h.trays)
@@ -122,7 +123,7 @@ export function planHarvest({ cut, ahead = 0, moves = NO_MOVES, from, to, sowing
 /** The trays on the shelf of every crop with days to harvest, each sowing with the days it can be cut, and the cutting days: one query. */
 export async function onTheShelf(db, userId, ids = null) {
   const { rows } = await db.query(
-    `select p.id as planting_id, p.crop_id, c.name as crop_name, p.sown_on::text as sown_on, (p.sown_on + g.days_to_harvest::int)::text as expected_harvest_on, p.auto_harvest,
+    `select p.id as planting_id, p.crop_id, c.name as crop_name, p.sown_on::text as sown_on, (p.sown_on + g.days_to_harvest::int)::text as expected_harvest_on, p.auto_harvest, p.held_from::text as held_from,
             (p.trays - coalesce(h.t, 0) - coalesce(x.t, 0))::int as left, u.harvest_days, u.delivery_days
        from plantings p
        join crops c on c.id = p.crop_id

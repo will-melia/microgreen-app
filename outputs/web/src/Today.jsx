@@ -9,11 +9,13 @@ import { useAdd } from './nav.jsx'
 import Icon from './art/icons.jsx'
 import { CropArt, ProductArt, shortName } from './art/art.jsx'
 import { OrderPanel } from './Orders.jsx'
+import Handover from './Handover.jsx'
+import { BreakBanner, HeldTrays } from './Breaks.jsx'
 import { PickPaid } from './Paid.jsx'
 import { TrayPanel } from './Trays.jsx'
 import { keys, useResource } from './data.jsx'
-import { Btn, Head, More, Stepper, Tick, Wait, tryTo } from './kit.jsx'
-import { NONE, addDays, daysBetween, fmt, fmtDay, fmtLong, grams, isoToday, midDay, money, money0, num, numOrNull, plural, sum } from './lib.js'
+import { Btn, Head, More, Stepper, Tag, Tick, Wait, tryTo } from './kit.jsx'
+import { NONE, addDays, daysBetween, fmt, fmtDay, fmtLong, grams, isoToday, midDay, money, money0, num, numOrNull, plural, sum, gone, toLeave } from './lib.js'
 import './Today.css'
 
 // Everything there is to do, in one look: sow, harvest, deliver, get paid. One tap does it, Undo puts it back. Tap another day to see what is coming.
@@ -21,6 +23,7 @@ export default function Today() {
   const today = isoToday()
   const [day, setDay] = useState(today)
   const [open, setOpen] = useState(null)                           // { order }, { tray } or { owed }
+  const [hand, setHand] = useState(null)                           // the order being recorded as short or missed
   const [move, setMove] = useState(null)                           // 'sow', 'harvest' or 'deliver': change the day of the one shown
   const [typed, setTyped] = useState({})                           // what has been changed on each row to sow
   const moves = useDayMoves()
@@ -37,7 +40,7 @@ export default function Today() {
   const on = (d) => ({
     sow: plan.rows.filter((r) => r.day === d),
     harvest: (cutDays.find((x) => x.date === d)?.items ?? NONE).filter((i) => i.suggested > 0),
-    deliver: orders.filter((o) => o.status !== 'cancelled' && (o.delivery_date === d || (d === today && o.delivery_date < d && o.status === 'confirmed'))),
+    deliver: orders.filter((o) => (o.status !== 'cancelled' || o.missed_at) && !o.shop_bill_for && (o.delivery_date === d || (d === today && o.delivery_date < d && (o.status === 'confirmed' || toLeave(o))))),
   })
   const D = on(day)
   // the harvest of this day, in three kinds that are never added together: trays the orders need, trays that are only on their last cutting day, and
@@ -50,11 +53,12 @@ export default function Today() {
   const noCut = !cutSet ? 'Nothing is ready' : !cutDay ? (nextCut ? `No harvest day. Next for orders ${midDay(nextCut.date)}` : 'No harvest day') : items.some((i) => i.harvested > 0) && !items.some((i) => i.short > 0) ? 'Orders are cut' : now ? 'No orders need cutting today' : `No orders to cut ${midDay(day)}`
   const free = freeStock(cutDays, shelf.rows, day)
   const cutRow = (i) => <HarvestRow key={`${i.crop_id}|${i.suggested}|${i.available}`} i={i} day={day} cutSet={cutSet} shelf={shelf.rows} onOpen={() => { const t = plannedTray(shelf.rows, i, day); if (t) setOpen({ tray: t }) }} />
-  const toGo = D.deliver.filter((o) => o.status !== 'delivered')
+  const toGo = D.deliver.filter((o) => !gone(o) && o.status !== 'cancelled')
+  const ready = toGo.filter((o) => o.status === 'confirmed' || toLeave(o))           // a draft is waiting for a price, so "All done" leaves it
   const due = owed.filter((o) => o.due_on <= today), later = owed.filter((o) => o.due_on > today)
   const soak = plan.rows.filter((r) => r.day === addDays(day, 1) && r.soak >= 6)
   const uncover = shelf.rows.filter((g) => g.uncover === day && day < (g.ready ?? '9'))
-  const coming = orders.filter((o) => o.status === 'draft' && o.delivery_date >= today)
+  const coming = orders.filter((o) => o.status === 'draft' && !o.shop_stock && o.delivery_date >= today)
   // one button each: the next order of every customer that is waiting for a price. It opens right here, to type the price (and change the amounts)
   const noPrice = coming.filter((o) => o.lines.some((l) => !(l.unit_price > 0) && !l.one_off)).sort((a, b) => a.delivery_date.localeCompare(b.delivery_date))
   const toPrice = noPrice.filter((o, i) => noPrice.findIndex((x) => x.customer_id === o.customer_id) === i)
@@ -86,7 +90,7 @@ export default function Today() {
 
       <div className="strip" role="group" aria-label="Choose a day">
         {[0, 1, 2, 3, 4, 5, 6].map((n) => {
-          const d = addDays(today, n), x = n === 0 ? { ...on(d), deliver: on(d).deliver.filter((o) => o.status !== 'delivered') } : on(d)
+          const d = addDays(today, n), x = { ...on(d), deliver: on(d).deliver.filter((o) => o.status !== 'cancelled' && (n > 0 || !gone(o))) }
           const c = [['sow', sum(x.sow, (r) => r.trays), 'trays to sow'], ['harvest', sum(x.harvest, cutSet ? forOrders : (r) => r.suggested), cutSet ? 'trays to cut for orders' : 'trays to harvest'], ['deliver', x.deliver.length, 'deliveries']]
           return (
             <button key={d} type="button" className={d === day ? 'on' : ''} aria-pressed={d === day} onClick={() => setDay(d)} title={c.filter((i) => i[1]).map((i) => `${i[1]} ${i[2]}`).join(', ') || 'Nothing planned'}>
@@ -106,6 +110,8 @@ export default function Today() {
         </ul>
       )}
 
+      <BreakBanner from={day} to={now ? addDays(day, 13) : day} />
+      {now && <HeldTrays onOpen={(p) => { const t = shelf.rows.find((r) => r.ids.includes(p.id)); if (t) setOpen({ tray: t }) }} />}
       {loading && <Wait res={loading} />}
       {!loading && (
         <div className="lanes">
@@ -130,16 +136,17 @@ export default function Today() {
           </Lane>
 
           <Lane tone="deliver" icon="deliver" title="Deliver" n={toGo.length ? plural(toGo.length, 'order') : 'all done'} count={D.deliver.length} none="No deliveries"
-            all={now && toGo.length > 1 && <Btn className="small" kind="tone" icon="check" onClick={() => deliver(toGo)}>All done</Btn>}
+            all={now && ready.length > 1 && <Btn className="small" kind="tone" icon="check" onClick={() => deliver(ready)}>All done</Btn>}
             extra={<><button type="button" className="lane-add" onClick={() => add('order', { day })}><Icon name="plus" />Add an order</button>{moveBtn('deliver')}{D.deliver.length > 0 && <Link className="lane-add end" to={`/orders/pack?day=${day}`}><Icon name="box" />Packing list</Link>}</>}>
             {D.deliver.map((o) => (
-              <li key={o.id} className={o.status === 'delivered' ? 'done' : ''}>
+              <li key={o.id} className={`drop${gone(o) || o.missed_at ? ' done' : ''}`}>
                 <button type="button" className="rowhit" onClick={() => setOpen({ order: o.id })}>
                   <OrderArt o={o} />
-                  <span className="grow"><b>{o.customer_name}</b><small>{o.is_estimate ? 'Estimate · ' : ''}{o.delivery_date < today && o.status !== 'delivered' ? `From ${fmtDay(o.delivery_date)} · ` : o.moved_from ? `Moved from ${midDay(o.moved_from)} · ` : ''}{orderWords(o)}</small></span>
-                  <span className="mono">{money(o.total)}</span>
+                  <span className="grow"><b>{o.customer_name}</b><small>{o.is_estimate ? 'Estimate · ' : ''}{o.shop_stock ? 'Shop drop · ' : ''}{o.delivery_date < today && !gone(o) ? `From ${fmtDay(o.delivery_date)} · ` : o.moved_from ? `Moved from ${midDay(o.moved_from)} · ` : ''}{orderWords(o)}</small></span>
+                  <span className="mono">{o.shop_stock ? '' : money(o.total)}</span>
                 </button>
-                {now && (o.status === 'delivered' ? <span className="tick tone-deliver on" title="Delivered"><Icon name="check" label="Delivered" /></span> : <Tick tone="deliver" label={`${o.customer_name}: delivered`} disabled={o.status === 'draft'} onDo={() => deliver([o])} />)}
+                {now && o.missed_at ? <Tag tone="bad" icon="alert">Missed</Tag> : now && (gone(o) ? <span className="tick tone-deliver on" title="Delivered"><Icon name="check" label="Delivered" /></span> : <Tick tone="deliver" label={`${o.customer_name}: delivered`} disabled={o.status === 'draft' && !o.shop_stock} onDo={() => deliver([o])} />)}
+                {now && (o.status === 'confirmed' || toLeave(o)) && <div className="sow-links"><button type="button" onClick={() => setHand(o.id)}><Icon name="edit" />Short or missed</button></div>}
               </li>
             ))}
           </Lane>
@@ -162,6 +169,7 @@ export default function Today() {
       )}
       {move && <MoveDay kind={move} day={day} onClose={() => setMove(null)} />}
       {open?.order && <OrderPanel id={open.order} onClose={() => setOpen(null)} />}
+      {orders.filter((o) => o.id === hand).map((o) => <Handover key={o.id} o={o} onClose={() => setHand(null)} />)}
       {open?.owed && <PickPaid o={open.owed} onClose={() => setOpen(null)} />}
       {open?.tray && <TrayPanel g={open.tray.g} planned={open.tray.planned} onClose={() => setOpen(null)} />}
     </>

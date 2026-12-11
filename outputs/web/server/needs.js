@@ -29,7 +29,7 @@ export async function cropNeeds(db, userId, from, to, crops) {
   const ordered = await rows(
     `select o.delivery_date::text as d, o.moved_from::text as was, l.crop_id, l.product_id, l.unit, sum(l.qty_ordered)::int as qty
        from orders o join order_lines l on l.order_id = o.id and l.user_id = o.user_id
-      where o.user_id = $1 and o.status in ('draft', 'confirmed', 'delivered') and o.delivery_date between $2::date and $3::date and l.unit <> 'receipt'
+      where o.user_id = $1 and o.status in ('draft', 'confirmed', 'delivered') and o.shop_bill_for is null and o.delivery_date between $2::date and $3::date and l.unit <> 'receipt'
       group by 1, 2, 3, 4, 5`, [userId, from, to])
   const standing = await rows(
     `select g.d::date::text as d, r.crop_id, r.product_id, r.unit, sum(r.qty)::int as qty

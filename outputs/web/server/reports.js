@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import { breakOn, loadBreaks } from './breaks.js'
 import { scoped } from './auth/middleware.js'
 import { HttpError } from './auth/validate.js'
 import { date, int } from './input.js'
@@ -443,6 +444,8 @@ export async function forecast(db, userId, from, to) {
     items.push({ ...g, yield_g_per_tray: y, yield_estimated: crops.get(g.crop_id).estimated, already_sown: have, trays_to_sow: Math.max(0, g.trays_needed - have) })
   }
   items.sort((a, b) => a.sow_by.localeCompare(b.sow_by) || a.crop_name.localeCompare(b.crop_name))
+  const breaks = await loadBreaks(db, userId)
+  for (const i of items) if (breakOn(breaks, 'sowing', i.sow_by)) i.closed = true          // you said no sowing that day: move it, or sow anyway
   if (!settings.rota_week1_start) {
     const { rows: [{ n }] } = await db.query(`select count(*)::int as n from customer_rota where user_id = $1 and cycle <> 'every'`, [userId])
     missing.rota_anchor = n > 0
@@ -493,7 +496,7 @@ router.get('/reminders', upToDate, async (req, res) => {
   const { rows: deliveries } = await req.db.query(
     `select o.id, o.customer_id, c.name as customer_name, o.delivery_date::text as delivery_date, o.status, o.source
        from orders o join customers c on c.id = o.customer_id and c.user_id = o.user_id
-      where o.user_id = $1 and o.status in ('draft', 'confirmed') and o.delivery_date <= $2::date
+      where o.user_id = $1 and o.status in ('draft', 'confirmed') and not o.shop_left and o.delivery_date <= $2::date
       order by o.delivery_date, c.name`, [userId, to])
 
   const unpaid = (await receivables(req.db, userId)).filter((r) => r.due_on <= to)

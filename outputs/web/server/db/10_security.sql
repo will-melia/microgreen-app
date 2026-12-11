@@ -33,7 +33,8 @@ declare
     'seed_batches',
     'customers','customer_rota','rota_skips','prices','pack_weights','orders','order_lines','order_payments',
     'experiments','experiment_trays','mix_components','day_moves','sow_changes',
-    'products','product_crops','product_packaging','product_prices'];
+    'products','product_crops','product_packaging','product_prices',
+    'breaks','saved_requests','pack_ticks','run_stops','seed_weighings'];
   -- of those, the columns that point at crops: a row may only use a crop the user can see (shared catalogue or their own)
   crop_cols jsonb := '{
     "growing_crops":["crop_id"], "planting_guide":["crop_id"], "plantings":["crop_id"], "user_crop_stats":["crop_id"], "recipe_lines":["crop_id"],

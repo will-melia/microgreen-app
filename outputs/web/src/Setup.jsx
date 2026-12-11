@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import Icon from './art/icons.jsx'
 import { shortName } from './art/art.jsx'
 import MoveDay from './MoveDay.jsx'
+import { BreakList } from './Breaks.jsx'
 import { keys, useResource, write } from './data.jsx'
 import { Btn, Err, Field, Form, Head, Panel, Wait, toast, tryTo, useSave } from './kit.jsx'
 import { DAY_LONG, NONE, WEEKDAYS } from './lib.js'
@@ -22,6 +23,7 @@ export default function Setup({ user, signOut, reloadUser }) {
       <div className="setup">
         <Farm farm={me.farm} />
         {!fresh && <Days s={s} />}
+        {!fresh && <Panel title="Time off" icon="calendar"><p className="muted">A holiday or any days closed. Standing orders skip those days and carry on afterwards. For one customer going away, open them under Customers.</p><BreakList /></Panel>}
         {!fresh && <Invoices s={s} />}
         <You me={me.me} onSaved={reloadUser} />
         {!fresh && <Team farm={me.farm} staff={me.staff} />}

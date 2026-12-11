@@ -1,14 +1,15 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { bin, harvest, sow, useShelf, useSowPlan } from './actions.jsx'
+import { bin, harvest, outcome, sow, useShelf, useSowPlan, wayName } from './actions.jsx'
 import { forOrders } from './planned.js'
 import Icon from './art/icons.jsx'
 import { CropArt, TrayArt, shortName, useCropMap } from './art/art.jsx'
 import { CHANGES, keys, useResource, write } from './data.jsx'
 import { Btn, Chips, Empty, Err, Field, Head, More, Panel, Sheet, Stepper, Switch, Wait, When, ask, toast, tryTo, useSave } from './kit.jsx'
-import { NONE, dayName, daysBetween, fmt, fmtDay, fmtLong, fmtShort, grams, groupBy, isoToday, num, numOrNull, plural, sum, midDay } from './lib.js'
+import { NONE, addDays, dayName, daysBetween, fmt, fmtDay, fmtLong, fmtShort, grams, groupBy, isoToday, num, numOrNull, plural, sum, midDay } from './lib.js'
 import { Tabs, useAdd } from './nav.jsx'
 import MoveDay from './MoveDay.jsx'
+import { BreakBanner, HeldTrays } from './Breaks.jsx'
 import { NO_WEIGHT, Weight, readWeight } from './Weight.jsx'
 import './Trays.css'
 
@@ -30,6 +31,7 @@ export default function Trays() {
     <>
       <Head title="Trays" sub={rows.length ? `${plural(trays(rows), 'tray')} on the shelves: ${num(already)} past their ready date, ${num(dueToday)} due today. ${ordered ? `${num(ordered)} to cut today for orders.` : 'No orders to cut today.'}` : null}><Tabs of="/trays" /><Btn icon="sow" kind="primary" onClick={() => add('sow')}>Sow</Btn></Head>
       <Wait res={res} />
+      <HeldTrays onOpen={(p) => { const t = rows.find((r) => r.ids.includes(p.id)); if (t) setOpen(t.key) }} />
       {uncovered.length > 0 && <p className="say warn mb"><Icon name="alert" /><span><b>Orders nothing sown can cover:</b> {[...new Set(uncovered.map((u) => `${shortName(u.crop_name)} ${fmtDay(u.cut_on)}`))].slice(0, 4).join(', ')}{uncovered.length > 4 ? ` and ${uncovered.length - 4} more` : ''}.</span><Link to="/trays/to-sow">See why</Link></p>}
       {res.data && !rows.length && <Empty art={<TrayArt grown={0} className="big" />} title="The shelves are empty" action={<Btn icon="sow" kind="primary" onClick={() => add('sow')}>Sow some trays</Btn>}>Trays appear here as soon as you sow them, and leave once they are harvested.</Empty>}
       <div className="shelves">
@@ -74,7 +76,7 @@ function TrayTile({ g, onOpen }) {
   )
 }
 
-const REASONS = [['mould', 'Mould'], ['damping_off', 'Fell over'], ['pests', 'Pests'], ['dried_out', 'Dried out'], ['poor_germination', 'Did not sprout'], ['contamination', 'Contaminated'], ['overgrown', 'Overgrown'], ['unsold', 'Not sold'], ['other', 'Other']]
+export const REASONS = [['mould', 'Mould'], ['damping_off', 'Fell over'], ['pests', 'Pests'], ['dried_out', 'Dried out'], ['poor_germination', 'Did not sprout'], ['contamination', 'Contaminated'], ['overgrown', 'Overgrown'], ['unsold', 'Not sold'], ['other', 'Other']]
 export const reasonName = (r) => REASONS.find(([k]) => k === r)?.[1] ?? r
 
 /**
@@ -90,14 +92,22 @@ export function TrayPanel({ g, planned, onClose }) {
   const [on, setOn] = useState(planned?.day ?? today)
   const future = mode === 'harvest' && on > today
   const [reason, setReason] = useState('mould')
+  const [note, setNote] = useState('')
+  const [also, setAlso] = useState(0)                                          // thrown away in the same visit as the harvest
   const weight = readWeight(w, Number(n) || 1)
+  const spare = Math.max(0, g.trays_remaining - (Number(n) || 0))              // what is not being harvested
+  const lost = mode === 'harvest' ? Math.min(also, spare) : 0
+  const stay = mode === 'harvest' ? spare - lost : Math.max(0, g.trays_remaining - (Number(n) || 0))
   const go = async () => {
-    const ok = mode === 'harvest' ? await harvest(g, { trays: n, weight: weight.grams, weighed: weight.weighed ?? n, each: weight.each, on }) : await bin(g, { trays: n, reason })
+    const picked = { trays: n, weight: weight.grams, weighed: weight.weighed ?? n, each: weight.each }
+    const ok = mode === 'bin' ? await bin(g, { trays: n, reason, notes: note })
+      : lost ? await outcome(g, { harvested: picked, lost: { trays: lost, reason, notes: note }, on })
+        : await harvest(g, { ...picked, on })
     if (ok) onClose()
   }
   return (
     <Sheet tone={mode === 'harvest' ? 'harvest' : 'money'} title={shortName(g.crop_name)} sub={`Sown ${fmtDay(g.sown)} · day ${g.age}${g.total ? ` of ${g.total}` : ''}${g.due ? ` · normally ready ${fmtDay(g.due)}` : ''}`} art={<CropArt crop={crop} size={48} />} onClose={onClose}
-      foot={mode !== 'fix' && <Btn kind={mode === 'harvest' ? 'tone' : 'danger'} className="full" icon={mode === 'harvest' ? 'harvest' : 'trash'} disabled={!(n > 0) || future} onClick={go}>{future ? `Planned for ${fmtDay(on)}: record it then` : mode === 'harvest' ? `Harvest ${plural(Number(n) || 0, 'tray')}` : `Throw away ${plural(Number(n) || 0, 'tray')}`}</Btn>}>
+      foot={mode !== 'fix' && <Btn kind={mode === 'harvest' ? 'tone' : 'danger'} className="full" icon={mode === 'harvest' ? 'harvest' : 'trash'} disabled={!(n > 0) || future} onClick={go}>{future ? `Planned for ${fmtDay(on)}: record it then` : mode === 'harvest' ? (lost ? `Harvest ${Number(n) || 0} · throw away ${lost}` : `Harvest ${plural(Number(n) || 0, 'tray')}`) : `Throw away ${plural(Number(n) || 0, 'tray')}`}</Btn>}>
       <TrayArt crop={crop} grown={g.grown} covered={g.covered} className="big" />
       <Chips label="What to do" value={mode} onChange={setMode} options={[['harvest', 'Harvest', 'harvest'], ['bin', 'Throw away', 'trash'], ['fix', 'Change', 'edit']]} />
       {mode !== 'fix' && <div className="row"><Stepper value={n} min={1} max={g.trays_remaining} label="trays" suffix={`of ${g.trays_remaining}`} onChange={setN} /></div>}
@@ -109,11 +119,26 @@ export function TrayPanel({ g, planned, onClose }) {
       {mode === 'harvest' && (future
         ? <p className="say"><Icon name="calendar" /><span>{fmtLong(on)} has not come yet.</span><button type="button" className="textlink" onClick={() => setOn(today)}>I cut them today</button></p>
         : <When value={on} min={g.sown} onChange={setOn} label="Harvested on" />)}
-      {mode === 'bin' && <Chips label="Why" value={reason} onChange={setReason} options={REASONS.map(([k, t]) => [k, t, k])} />}
-      {mode === 'fix' && g.parts.map((p) => <SowingForm key={p.id} p={p} onDone={onClose} />)}
+      {mode === 'harvest' && !future && spare > 0 && !also && <div><Btn className="small" icon="trash" onClick={() => setAlso(1)}>Some were lost too</Btn></div>}
+      {mode === 'harvest' && !future && lost > 0 && <div className="group">
+        <h3><Icon name="trash" />Thrown away as well</h3>
+        <div className="row wrap"><Stepper small value={lost} min={1} max={spare} label="trays thrown away" suffix={`of the other ${spare}`} onChange={setAlso} /><button type="button" className="textlink" onClick={() => { setAlso(0); setNote('') }}>None after all</button></div>
+      </div>}
+      {(mode === 'bin' || (lost > 0 && !future)) && <>
+        <Chips label="Why" value={reason} onChange={setReason} options={REASONS.map(([k, t]) => [k, t, k])} />
+        <Field label="Note"><input type="text" maxLength={500} placeholder="Only if you want one" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+      </>}
+      {mode !== 'fix' && !future && Number(n) > 0 && <p className="muted" role="status"><b>After this:</b> {stay ? `${plural(stay, 'tray')} still growing` : 'none of these left on the shelf'}.</p>}
+      {mode === 'fix' && g.parts.map((p, i) => <div key={p.id} className="group">
+        {g.parts.length > 1 && <h3><Icon name="sow" />Group {i + 1} of {g.parts.length}: {plural(p.trays, 'tray')}{sowingWords(p) ? `, ${sowingWords(p)}` : ''}</h3>}
+        <SowingForm p={p} onDone={onClose} />
+      </div>)}
     </Sheet>
   )
 }
+
+/** "40 g seed, Bag two, Coir": what sets one group of a sowing apart. */
+export const sowingWords = (p) => wayName({ seed: p.seed_g_per_tray == null ? '' : Number(p.seed_g_per_tray), bagName: p.seed_batch_ref, medium: p.medium, note: p.notes })
 
 /** Put right how something was logged: the day, how many, which bag, the seed. */
 export function SowingForm({ p, onDone }) {
@@ -180,6 +205,7 @@ export function ToSow() {
     <>
       <Head title="To sow" sub={<span className="hide-s">From your orders and standing orders, six weeks ahead.</span>}><Tabs of="/trays" /></Head>
       <Wait res={res} />
+      <BreakBanner from={today} to={addDays(today, 41)} />
       {guessed.length > 0 && <p className="say mb"><Icon name="note" /><span>Trays worked out from your estimated yields: {guessed.join(', ')}. Weigh a harvest and the real figure takes over.</span><Link to="/crops">Change</Link></p>}
       {short.length > 0 && <div className="short mb"><b><Icon name="bag" />Seed running out</b>{short.map((s) => <button key={s.crop_id} type="button" title={`${grams(s.left)} left, ${grams(s.need)} needed`} onClick={() => add('buy', { kind: 'seed', crop_id: s.crop_id })}><CropArt id={s.crop_id} size={26} />{shortName(s.crop_name)}<small>{midDay(s.out)}</small></button>)}</div>}
       {res.data && !rows.length && <Empty art={<Icon name="sow" size={56} />} title="Nothing to sow">When an order or standing order needs trays, the sowing day shows up here by itself.</Empty>}
@@ -194,6 +220,7 @@ export function ToSow() {
         {set.map(([d, list]) => (
           <Panel key={d} tone="sow" icon="sow" title={dayName(d)} className={d === today ? 'now' : ''}
             aside={<span className="row" style={{ gap: 6 }}>{d === today ? <Btn className="small" kind="tone" icon="check" onClick={() => sow(list)}>All sown</Btn> : <span className="muted mono">{plural(sum(list, (r) => r.trays), 'tray')}</span>}<button type="button" className="icon-btn" onClick={() => setMove(d)}><Icon name="calendar" label={`Change the day: ${fmtDay(d)}`} /></button></span>}>
+            {list.some((r) => r.closed) && <p className="say warn"><Icon name="alert" />You are not sowing on {fmtDay(d)}. Move the day, sow early, or take it off.</p>}
             <ul className="sow-list">{list.map((r) => <li key={r.crop_id} title={`For ${[...new Set(r.deliveries.map((x) => fmtDay(x.date)))].join(', ')}`}><CropArt id={r.crop_id} size={40} /><b>{shortName(r.crop_name)}</b><span className="mono">{r.trays}</span></li>)}</ul>
           </Panel>
         ))}

@@ -4,6 +4,7 @@ import { CHANGES, invalidate, keys, useResource, write } from './data.jsx'
 import { Btn, Empty, Err, Field, Form, Head, More, Sheet, Tag, Wait, ask, toast, tryTo, useSave } from './kit.jsx'
 import { NONE, day10, fmtShort, grams, groupBy, money, moneySign, num, numOrNull, plural, sum } from './lib.js'
 import { Tabs, useAdd } from './nav.jsx'
+import { saveOnce } from './once.js'
 
 const STATE = { TRACKING: ['Open', 'good'], 'WAITING TO START': ['Not opened', 'blue'], FINISHED: ['Empty', ''], IGNORED: ['Not counted', ''] }
 const leftOf = (b) => (b.status === 'WAITING TO START' ? b.bought_g : b.left_g)
@@ -20,7 +21,7 @@ export default function Seed() {
     const left = sum(live, (b) => leftOf(b) ?? 0), full = sum(live, (b) => b.bought_g ?? 0)
     const rate = all.map((b) => (b.trays_left > 0 && b.left_g > 0 ? b.left_g / b.trays_left : null)).find(Boolean)
     const trays = live.some((b) => b.trays_left != null) ? sum(live, (b) => b.trays_left ?? (rate ? Math.floor((leftOf(b) ?? 0) / rate) : 0)) : null
-    return { id: all[0].crop_id, name: all[0].crop_name, all, live, left, level: full ? left / full : 0, trays, known: live.some((b) => b.bought_g != null) }
+    return { id: all[0].crop_id, name: all[0].crop_name, all, live, left, level: full ? Math.min(1, left / full) : 0, trays, known: live.some((b) => leftOf(b) != null) }
   }).sort((a, b) => (b.live.length > 0) - (a.live.length > 0) || a.left - b.left)
   const inStock = stock.filter((s) => s.live.length), out = stock.filter((s) => !s.live.length)
   const uncounted = bags.filter((b) => b.purchase_id == null && b.bought_g != null && b.cost != null && b.purchased_on)
@@ -52,20 +53,62 @@ export default function Seed() {
 
 function Bag({ b }) {
   const [edit, setEdit] = useState(false)
+  const [weigh, setWeigh] = useState(false)
   const [word, tone] = STATE[b.status]
   const left = leftOf(b)
   return (
     <div className="panel">
       <div className="row">
-        <span className="grow"><b>{b.status === 'WAITING TO START' || b.status === 'FINISHED' || left == null ? (b.bought_g ? grams(b.bought_g) : 'Size not known') : `${grams(left)} of ${grams(b.bought_g)}`}</b>
+        <span className="grow"><b>{b.status === 'WAITING TO START' || b.status === 'FINISHED' || left == null ? (b.bought_g ? grams(b.bought_g) : 'Size not known') : b.bought_g ? `${grams(left)} of ${grams(b.bought_g)}` : `${grams(left)} left`}</b>
           <small className="muted" style={{ display: 'block' }}>{[b.purchased_on && `bought ${fmtShort(b.purchased_on)}`, b.supplier, b.cost != null && money(b.cost), b.trays_sown > 0 && `${plural(b.trays_sown, 'tray')} sown`].filter(Boolean).join(' · ')}</small></span>
         <Tag tone={tone}>{word}</Tag>
         <Btn className="small" icon="edit" onClick={() => setEdit(!edit)} aria-expanded={edit}>Change</Btn>
       </div>
+      {b.status === 'TRACKING' && !weigh && <div className="hand-row"><Btn className="small" icon="scales" onClick={() => setWeigh(true)}>Weighed what is left</Btn>{b.weighed_on && <small className="muted">Counting from {fmtShort(b.weighed_on)}</small>}</div>}
+      {b.status === 'FINISHED' && b.tracking === 'tracking' && !weigh && <div><button type="button" className="textlink" onClick={() => setWeigh(true)}>Still some in it? Weigh it</button></div>}
+      {weigh && <Weigh b={b} onDone={() => setWeigh(false)} />}
+      {b.weighings.length > 0 && <Weighings b={b} />}
       {edit && <BagForm b={b} onDone={() => setEdit(false)} />}
     </div>
   )
 }
+
+/** What the scales say. Shows the estimate it replaces and what the bag will say after. */
+function Weigh({ b, onDone }) {
+  const [g, setG] = useState('')
+  const [reason, setReason] = useState('')
+  const [run, busy, err] = useSave()
+  const typed = g !== '' && Number(g) >= 0
+  const diff = typed && b.left_g != null ? Number(g) - b.left_g : null
+  const save = () => run(async () => {
+    if (!typed) throw new Error('Type what the scales say. Zero is fine.')
+    const r = await saveOnce(`/api/seed-batches/${b.id}/weigh`, { grams: Number(g), reason: reason || null })
+    await invalidate(...CHANGES.trays)
+    toast(`${grams(Number(g))} left in the bag`, { undo: async () => { await write(`/api/seed-batches/${b.id}/weighings/${r.weighing_id}`, { method: 'DELETE' }); invalidate(...CHANGES.trays) } })
+    onDone()
+  })
+  return (
+    <div style={{ marginTop: 14 }}><Form onSave={save}>
+      <div className="two">
+        <Field label="Weighed what is left" suffix="g"><input type="number" inputMode="decimal" step="any" min="0" value={g} onChange={(e) => setG(e.target.value)} autoFocus /></Field>
+        <Field label="Why (if you like)"><input type="text" maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. spilled some" /></Field>
+      </div>
+      <p style={{ margin: 0 }}>The app thinks <b>{b.left_g == null ? 'it does not know' : grams(b.left_g)}</b>. {typed ? <>It will say <b>{grams(Number(g))}</b>{diff ? ` (${grams(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'})` : ''}{Number(g) === 0 ? ', and the bag is empty' : ''}. Later sowings count down from there.</> : null}</p>
+      <Err msg={err} />
+      <div className="row"><Btn kind="primary" icon="check" busy={busy} disabled={!typed} onClick={save}>Save weight</Btn><Btn onClick={onDone}>Cancel</Btn></div>
+      <button type="submit" hidden />
+    </Form></div>
+  )
+}
+
+const Weighings = ({ b }) => (
+  <More label={`Weighed ${b.weighings.length === 1 ? 'once' : `${b.weighings.length} times`}`}>
+    <ul className="rows">{b.weighings.map((w, i) => (
+      <li key={w.id}><span className="grow">{fmtShort(w.on)}: {grams(w.left_g)} left<small>{[w.previous_g != null && `the app had ${grams(w.previous_g)}`, w.reason].filter(Boolean).join(' · ')}</small></span>
+        {i === 0 && <button type="button" className="textlink" onClick={async () => { if (await tryTo(() => write(`/api/seed-batches/${b.id}/weighings/${w.id}`, { method: 'DELETE' }), 'Taken back')) invalidate(...CHANGES.trays) }}>Take back</button>}</li>
+    ))}</ul>
+  </More>
+)
 
 function BagForm({ b, onDone }) {
   const [f, setF] = useState({ bought_g: b.bought_g ?? '', cost: b.cost ?? '', supplier: b.supplier ?? '', purchased_on: day10(b.purchased_on), batch_ref: b.batch_ref, variety: b.variety ?? '', product_url: b.product_url ?? '', seed_g_per_tray: b.seed_g_per_tray ?? '', used_before_g: b.used_before_g || '', tracking: b.tracking, notes: b.notes ?? '' })

@@ -5,25 +5,32 @@ import Icon from './art/icons.jsx'
 import { ProductArt, shortName } from './art/art.jsx'
 import { CHANGES, invalidate, keys, load, useResource, write } from './data.jsx'
 import { Btn, DayPick, Empty, Err, Field, Head, More, Seg, Sheet, Stepper, Switch, Tag, Tiles, Wait, ask, toast, tryTo, useSave, useSome } from './kit.jsx'
-import { NONE, addDays, fmt, fmtDay, fmtShort, isoDow, isoToday, mondayOf, money, moneySign, num, plural, sum, priceText } from './lib.js'
+import { NONE, addDays, fmt, fmtDay, fmtShort, isoDow, isoToday, mondayOf, money, moneySign, num, plural, sum, priceText, gone, toLeave } from './lib.js'
 import { Tabs, useAdd } from './nav.jsx'
 import MoveDay, { toDeliver } from './MoveDay.jsx'
 import OneOffs, { oneOffGap, oneOffLines, oneOffTotal } from './OneOff.jsx'
 import OrderForm, { priceOf } from './OrderForm.jsx'
+import Handover from './Handover.jsx'
+import ShopVisit from './ShopVisit.jsx'
+import { BreakBanner } from './Breaks.jsx'
 import './Orders.css'
 
 const useArt = () => { const product = useSoldProducts(); return (l) => product(l.product_id)?.crops ?? (l.crop_id ? [{ crop_id: l.crop_id }] : []) }
 /** A draft whose day has gone was never billed: stock left with a shop, kept for reference. The money is on the shop's own orders. */
-const isUnbilled = (o) => o.status === 'draft' && !o.is_estimate && o.delivery_date < isoToday()
+const isUnbilled = (o) => o.status === 'draft' && !o.is_estimate && o.delivery_date < isoToday() && (!o.shop_stock || /^Historic shop stock record/.test(o.notes ?? ''))
 /** Real orders are made this many days ahead (DAYS_AHEAD in server/rota.js); further on, the week shows what the standing orders say. */
 const MADE_AHEAD = 28
+/** On a day you are closed or they are away, and nobody has said it is still going. */
+export const needsDecision = (o) => o.in_break && o.break_choice !== 'keep' && o.status === 'confirmed' && !o.invoice_ref
 const isPaid = (o) => o.status !== 'cancelled' && o.status !== 'draft' && o.total > 0 && o.balance_owed < 0.005
 /** Where an order has got to, in a word. Nothing to say about an ordinary one still to come. */
 export function State({ o }) {
+  if (o.missed_at) return <Tag tone="bad" icon="alert">Missed</Tag>
   if (o.status === 'cancelled') return <Tag>Cancelled</Tag>
   if (isUnbilled(o)) return <Tag icon="note" title="Stock left with a shop, kept for reference">Not billed</Tag>
+  if (o.shop_stock) return <Tag tone={o.shop_left ? 'blue' : undefined} icon="box" title="Sale or return: nothing is owed until it sells">{o.lines?.some((l) => l.shop_sold != null) ? 'Counted' : o.shop_left ? 'Left at shop' : 'Shop drop'}</Tag>
   if (o.status === 'draft' && !o.is_estimate) return <Tag tone="warn" icon="tag">No price</Tag>
-  return <>{o.is_estimate && <Tag tone="warn" icon="note" title="Quantities nobody has confirmed">Estimate</Tag>}{o.status === 'delivered' && <Tag tone="blue" icon="check">Delivered</Tag>}
+  return <>{needsDecision(o) && <Tag tone="warn" icon="calendar" title="Inside time off: keep it or cancel it">Time off: check</Tag>}{o.is_estimate && <Tag tone="warn" icon="note" title="Quantities nobody has confirmed">Estimate</Tag>}{o.status === 'delivered' && <Tag tone="blue" icon="check">{o.shop_bill_for ? 'Sold at shop' : 'Delivered'}</Tag>}
     {o.date_verified === false && <Tag title="Only the date it was booked in the accounts is known">Date from accounts</Tag>}{isPaid(o) && <Tag tone="plum" icon="paid">Paid</Tag>}</>
 }
 
@@ -43,7 +50,7 @@ export default function Orders() {
   const far = days[6] > addDays(today, MADE_AHEAD - 1)
   const pres = useResource(far ? `/api/orders/planned?from=${days[0]}&to=${days[6]}` : null)       // a key per week: the cards always belong to the week shown
   const planned = far ? (pres.data?.planned ?? NONE).filter((p) => p.delivery_date >= days[0] && p.delivery_date <= days[6]) : NONE
-  const week = orders.filter((o) => o.delivery_date >= days[0] && o.delivery_date <= days[6] && o.status !== 'cancelled' && !isUnbilled(o))
+  const week = orders.filter((o) => o.delivery_date >= days[0] && o.delivery_date <= days[6] && (o.status !== 'cancelled' || o.missed_at) && !isUnbilled(o))
   const diff = Math.round((Date.parse(start) - Date.parse(mondayOf(today))) / 604800000)
   const n = week.length + planned.length
   const busyDays = new Set([...week.map((o) => o.delivery_date), ...planned.map((p) => p.delivery_date)])
@@ -55,8 +62,9 @@ export default function Orders() {
         <b>{diff === 0 ? 'This week' : diff === 1 ? 'Next week' : diff === -1 ? 'Last week' : `${fmtShort(days[0])} to ${fmtShort(days[6])}`}</b>
         <button type="button" className="icon-btn" onClick={() => setStart(addDays(start, 7))}><Icon name="right" label="Week after" /></button>
         {diff !== 0 && <button type="button" className="textlink" onClick={() => setStart(mondayOf(today))}>This week</button>}
-        {n > 0 && <span className="muted mono">{`${plural(n, 'order')} · ${money(sum(week, (o) => o.total) + sum(planned, (p) => p.total))}${planned.length ? (planned.length === n ? ', from standing orders' : `, ${planned.length} from standing orders`) : ''}`}</span>}
+        {n > 0 && <span className="muted mono">{`${plural(n, 'order')} · ${money(sum(week, (o) => (o.shop_stock ? 0 : o.total)) + sum(planned, (p) => p.total))}${planned.length ? (planned.length === n ? ', from standing orders' : `, ${planned.length} from standing orders`) : ''}`}</span>}
       </div>
+      <BreakBanner from={days[0]} to={days[6]} what="delivering" />
       <Wait res={res} />
       {far && pres.error && <p className="say bad"><Icon name="alert" />Could not load the standing orders for this week.</p>}
       {res.data && (
@@ -148,7 +156,7 @@ function OrderCard({ o, onOpen }) {
     <button type="button" className={`ocard ${o.status}`} onClick={onOpen}>
       <b>{o.customer_name}</b>
       <span className="olines">{items(o).map((l) => <span key={l.id} title={l.name}><ProductArt crops={artOf(l)} size={30} /><i>{num(l.qty_delivered ?? l.qty_ordered)}</i></span>)}</span>
-      <span className="ofoot"><span className="mono">{money(o.total)}</span><State o={o} />{o.source === 'rota' && o.status === 'confirmed' && <Icon name="repeat" label="Standing order" />}</span>
+      <span className="ofoot"><span className="mono">{o.shop_stock ? '' : money(o.total)}</span><State o={o} />{o.source === 'rota' && o.status === 'confirmed' && <Icon name="repeat" label="Standing order" />}</span>
     </button>
   )
 }
@@ -167,8 +175,11 @@ function OneOrder({ o, onClose }) {
   const days = useDeliveryDays(4)
   const today = isoToday()
   const done = o.status === 'delivered', off = o.status === 'cancelled'
+  const drop = o.shop_stock && !off, bill = o.shop_bill_for != null                // sale or return: what was left, and the bill for what sold
+  const counted = drop && o.lines.some((l) => l.shop_sold != null)
+  const [visit, setVisit] = useState(false)
   const missingPrice = o.lines.some((l) => !(l.unit_price > 0) && !l.one_off)
-  const waiting = o.status === 'draft' && o.delivery_date >= today && (!o.is_estimate || missingPrice)   // still to come and missing a price: type it here
+  const waiting = o.status === 'draft' && !o.shop_stock && o.delivery_date >= today && (!o.is_estimate || missingPrice)   // still to come and missing a price: type it here
   const confirm = () => (o.status === 'draft' ? status('confirmed', `${o.customer_name}: confirmed`)
     : tryTo(() => write(`/api/orders/${o.id}`, { method: 'PATCH', body: { is_estimate: false, date_verified: true } }, CHANGES.orders), 'Confirmed'))
   const unbilled = isUnbilled(o)
@@ -178,6 +189,8 @@ function OneOrder({ o, onClose }) {
   const [f, setF] = useState(start)
   const [keepPrice, setKeepPrice] = useState(true)
   const [adding, setAdding] = useState(false)
+  const [handing, setHanding] = useState(false)                                  // recording a short or missed delivery
+  const canHand = items(o).length > 0 && !bill && !counted && ((drop ? gone(o) || o.delivery_date <= today : done || (o.status === 'confirmed' && o.delivery_date <= today)))
   const [run, busy, err] = useSave()
   const line = (lid, patch) => setF({ ...f, lines: f.lines.map((l) => (l.id === lid ? { ...l, ...patch } : l)) })
   const dirty = JSON.stringify(f) !== JSON.stringify(start)
@@ -225,25 +238,36 @@ function OneOrder({ o, onClose }) {
   return (
     <Sheet tone="deliver" title={o.customer_name} sub={<span className="row wrap" style={{ gap: 6 }}>{fmtDay(o.delivery_date)}<State o={o} />{o.source === 'rota' && <Tag icon="repeat">Standing order</Tag>}</span>} onClose={close}
       foot={dirty ? <><span className="total"><small>Total</small><b>{money(total)}</b></span><Btn onClick={() => setF(start)}>Undo</Btn><Btn kind="primary" icon="check" busy={busy} onClick={save}>{waiting ? 'Save and confirm' : 'Save'}</Btn></>
-        : <><span className="total"><small>{isPaid(o) ? 'Paid' : o.amount_paid > 0 ? `${money(o.balance_owed)} to pay` : 'Total'}</small><b>{money(o.total)}</b></span>
+        : <>{drop ? <span className="total"><small>Owed</small><b>{money(0)}</b></span> : <span className="total"><small>{isPaid(o) ? 'Paid' : o.amount_paid > 0 ? `${money(o.balance_owed)} to pay` : 'Total'}</small><b>{money(o.total)}</b></span>}
+          {drop && toLeave(o) && o.delivery_date <= today && <Btn kind="tone" icon="deliver" onClick={() => deliver([o])}>Left at shop</Btn>}
+          {drop && o.delivery_date <= today && <Btn kind={toLeave(o) ? undefined : 'tone'} icon="check" onClick={() => setVisit(true)}>{counted ? 'Correct the count' : 'Count it'}</Btn>}
           {off && <Btn kind="tone" icon="undo" onClick={() => status('confirmed', 'Back on')}>Put it back on</Btn>}
           {o.is_estimate && !off && !missingPrice && <Btn kind="tone" icon="check" onClick={confirm}>Confirm quantities</Btn>}
           {o.status === 'confirmed' && <Btn kind="tone" icon="deliver" onClick={() => deliver([o])}>Delivered</Btn>}
           {done && !isPaid(o) && <Btn kind="tone" className="tone-money" icon="paid" onClick={() => pay({ customer_id: o.customer_id, name: o.customer_name, owed: o.balance_owed, order_ids: [o.id], method: customer?.terms === 'cash' ? 'cash' : 'bank_transfer' })}>Paid</Btn>}
           {done && isPaid(o) && <span className="muted">All done</span>}
           {waiting && <Btn kind="tone" icon="tag" onClick={() => document.getElementById('first-price')?.focus()}>Set the price</Btn>}</>}>
+      {needsDecision(o) && <p className="say warn"><Icon name="calendar" /><span>This is on a day off. It will not be marked delivered by itself.</span>
+        <button type="button" className="textlink" onClick={() => tryTo(() => write('/api/breaks/choices', { body: { choices: { [o.id]: 'keep' } } }, CHANGES.breaks), 'Kept: it is going')}>Keep it, it is going</button></p>}
+      {o.held_status && <p className="say"><Icon name="calendar" /><span>Set aside for time off. It comes back by itself if the break is removed or shortened.</span></p>}
+      {o.missed_at && <p className="say bad"><Icon name="alert" /><span><b>Missed: nothing was delivered.</b>{o.missed_note ? ` ${o.missed_note}` : ''} Nothing is owed. Put it back on if it is going after all.</span></p>}
+      {canHand && !dirty && <div className="hand-row"><Btn icon="edit" onClick={() => setHanding(true)}>{gone(o) ? (drop ? 'Change what was left' : 'Change what was delivered') : 'Short or missed delivery'}</Btn>{done && items(o).some((l) => l.qty_delivered != null && l.qty_delivered !== l.qty_ordered) && <small className="muted">Ordered {sum(items(o), (l) => l.qty_ordered)}, delivered {sum(items(o), (l) => l.qty_delivered ?? l.qty_ordered)}</small>}</div>}
+      {handing && <Handover o={o} onClose={() => setHanding(false)} />}
+      {visit && customer && <ShopVisit c={customer} dropId={o.id} onClose={() => setVisit(false)} />}
+      {bill && <p className="say"><Icon name="box" />The bill for stock that sold at the shop. To change how many sold, correct the shop visit.</p>}
+      {counted && <p className="say"><Icon name="box" /><span>{o.lines.filter((l) => l.unit !== 'receipt').map((l) => `${shortName(l.name)}: ${l.qty_delivered ?? l.qty_ordered} left, ${l.shop_sold == null ? 'not counted' : `${l.shop_sold} sold, ${(l.qty_delivered ?? l.qty_ordered) - l.shop_sold} collected`}`).join('. ')}.</span></p>}
       {o.is_estimate && !off && <p className="say warn"><Icon name="note" /><span>Estimate: confirm the quantities before packing or invoicing.</span>{done && missingPrice && <button type="button" className="textlink" onClick={confirm}>They are right</button>}</p>}
       {o.date_verified === false && <p className="say"><Icon name="calendar" /><span>Only the accounting date is known ({fmtDay(o.booked_on ?? o.delivery_date)}). Change the delivery day below if it went out on another.</span><button type="button" className="textlink" onClick={() => tryTo(() => write(`/api/orders/${o.id}`, { method: 'PATCH', body: { date_verified: true } }, CHANGES.orders), 'Delivery day confirmed')}>It is right</button></p>}
       {o.booked_on && o.booked_on !== o.delivery_date && <p className="muted">Delivered {fmtDay(o.delivery_date)}, booked in the accounts {fmtDay(o.booked_on)}.</p>}
-      {!off && !done && <DayPick value={f.day} days={days} onChange={(d) => setF({ ...f, day: d })} />}
+      {!off && !done && !(drop && o.shop_left) && <DayPick value={f.day} days={days} onChange={(d) => setF({ ...f, day: d })} />}
       <ul className="rows oline-list">
         {f.lines.map((l) => (
           <li key={l.id} className={Number(l.qty) === 0 ? 'gone' : ''}>
             <ProductArt crops={artOf(l)} size={48} />
             <span className="grow"><b>{shortName(l.name)}</b>
               {unpriced(l) ? <small><span className="with-suffix oline-price"><input type="number" inputMode="decimal" step="any" min="0" placeholder="Price" id={l.id === noPrice?.id ? 'first-price' : undefined} aria-label={`Price of ${l.name}, each`} value={l.price} onChange={(e) => line(l.id, { price: e.target.value })} /><i>each</i></span></small>
-                : l.unit === 'receipt' ? <small>Total only</small> : receipt && !(l.unit_price > 0) ? null : <small>{money(l.price)} each{l.unit !== 'each' ? ` · ${l.unit}` : ''}</small>}</span>
-            {off ? <span className="mono">{l.qty_ordered}</span> : <Stepper small value={l.qty} label={l.name} onChange={(v) => line(l.id, { qty: v })} />}
+                : l.unit === 'receipt' ? <small>Total only</small> : receipt && !(l.unit_price > 0) ? null : <small>{money(l.price)} each{l.unit !== 'each' ? ` · ${l.unit}` : ''}{done && l.qty_ordered !== (l.qty_delivered ?? l.qty_ordered) ? ` · ${l.qty_ordered} ordered` : ''}</small>}</span>
+            {off || counted ? <span className="mono">{l.qty_ordered}</span> : <Stepper small value={l.qty} label={l.name} onChange={(v) => line(l.id, { qty: v })} />}
             <span className="mono oline-t">{receipt && l.unit !== 'receipt' && !(l.unit_price > 0) ? '' : money((Number(l.qty) - (Number(l.back) || 0)) * Number(l.price))}</span>
           </li>
         ))}
@@ -253,10 +277,10 @@ function OneOrder({ o, onClose }) {
       {waiting && <p className="muted">Type the price on each line and save: the order is then confirmed.</p>}
       {unbilled && <p className="say"><Icon name="note" />Stock left with the shop, kept for reference. The money is on the shop's own orders.</p>}
       {done && <More label="Anything come back unsold?" open={f.lines.some((l) => l.qty_returned > 0)}><ul className="rows">{f.lines.map((l) => <li key={l.id}><span className="grow">{shortName(l.name)}</span><Stepper small value={l.back} max={Number(l.qty)} label={`${l.name} returned`} onChange={(v) => line(l.id, { back: v })} suffix="back" /></li>)}</ul></More>}
-      {!off && (adding || extra.length > 0
+      {!off && !counted && !bill && (adding || extra.length > 0
         ? <Tiles value={f.extra} onChange={(extra) => setF({ ...f, extra })} items={products.filter((p) => p.active && !o.lines.some((l) => l.product_id === p.id)).map((p) => ({ id: p.id, name: shortName(p.name), full: p.name, art: <ProductArt crops={p.crops} size={54} />, sub: price(p.id) == null ? 'no price' : money(price(p.id)) }))} />
         : <button type="button" className="lane-add tone-deliver" onClick={() => setAdding(true)}><Icon name="plus" />Add a product</button>)}
-      {!off && <OneOffs value={f.oneOffs} onChange={(oneOffs) => setF({ ...f, oneOffs })} />}
+      {!off && !counted && !bill && <OneOffs value={f.oneOffs} onChange={(oneOffs) => setF({ ...f, oneOffs })} />}
       {o.notes && <p className="say">{o.notes}</p>}
       {(o.status === 'confirmed' || done) && <div className="papers">
         <Invoice o={o} /><Link className="btn" to={`/orders/${o.id}/delivery-note`}><Icon name="note" /><span>Delivery note</span></Link>
@@ -273,7 +297,7 @@ function OneOrder({ o, onClose }) {
         </>}
         <p className="muted">{o.unpriced_lines > 0 ? `Cost not known yet: ${[...new Set(o.lines.flatMap((l) => l.cost_missing ?? []))].slice(0, 3).join('; ') || 'something has no price'}.` : `Cost to make ${money(o.cost)}, profit ${money(o.profit)}.`}</p>
         <div className="row wrap">
-          {done && <Btn icon="undo" onClick={() => status('confirmed', 'Marked as not delivered', 'delivered')}>Not delivered</Btn>}
+          {done && !bill && <Btn icon="undo" onClick={() => status('confirmed', 'Marked as not delivered', 'delivered')}>Not delivered</Btn>}
           {(o.status === 'confirmed' || o.status === 'draft') && <Btn icon="x" onClick={cancel}>Cancel order</Btn>}
           <Btn kind="danger" icon="trash" onClick={remove}>Delete</Btn>
         </div>
@@ -309,7 +333,7 @@ export function AllOrders() {
       <div className="row wrap mb">
         <label className="searchbox"><Icon name="search" /><input type="search" placeholder="Customer, product or invoice" aria-label="Find an order" value={q} onChange={(e) => setQ(e.target.value)} /></label>
         <div className="segwrap"><Seg label="Show" value={show} onChange={setShow} options={[['all', 'Past'], ['coming', 'Coming'], ['unpaid', 'Unpaid'], ['cancelled', 'Cancelled'], ['unbilled', 'Not billed']]} /></div>
-        <span className="muted mono">{show === 'unbilled' ? plural(rows.length, 'order') : `${plural(rows.length, 'order')} · ${money(sum(rows, (o) => (show === 'unpaid' ? o.balance_owed : o.total)))}`}</span>
+        <span className="muted mono">{show === 'unbilled' ? plural(rows.length, 'order') : `${plural(rows.length, 'order')} · ${money(sum(rows, (o) => (show === 'unpaid' ? o.balance_owed : o.shop_stock ? 0 : o.total)))}`}</span>
       </div>
       {show === 'unbilled' && <p className="muted mb">Stock left with shops, kept for reference. The money is on the shop's own orders.</p>}
       <Wait res={res} />
@@ -318,7 +342,7 @@ export function AllOrders() {
         <li key={o.id}><button type="button" className="rowhit" onClick={() => setOpen(o.id)}>
           <span className="odate"><b>{fmt(o.delivery_date, { day: 'numeric' })}</b>{fmt(o.delivery_date, { month: 'short' })}</span>
           <span className="grow"><b>{o.customer_name}</b><small>{orderWords(o)}</small></span>
-          <span className="row wrap otags"><State o={o} /></span><span className="mono r" style={{ minWidth: 74 }}>{show === 'unbilled' ? '' : money(show === 'unpaid' ? o.balance_owed : o.total)}</span>
+          <span className="row wrap otags"><State o={o} /></span><span className="mono r" style={{ minWidth: 74 }}>{show === 'unbilled' || o.shop_stock ? '' : money(show === 'unpaid' ? o.balance_owed : o.total)}</span>
         </button>{o.status !== 'cancelled' && o.status !== 'draft' && <span className="hide-s"><Invoice o={o} small /></span>}</li>
       ))}</ul></div>}
       {more}

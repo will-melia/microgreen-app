@@ -19,6 +19,7 @@ export async function autoHarvest(c, userId) {
   const shelf = await onTheShelf(c, userId, ids)
   const sowings = shelf.sowings.filter(opened), auto = new Set(sowings.filter((s) => s.auto_harvest).map((s) => s.planting_id))
   if (!auto.size) return 0
+  await holdForBreaks(c, userId, sowings, today)
   const from = sowings.filter((s) => s.auto_harvest).map((s) => s.opens_on).sort()[0]
   const touched = new Set()
   for (const day of await planFor(c, userId, { ...shelf, sowings, from, to: addDays(today, -1), passed: true })) {
@@ -31,6 +32,17 @@ export async function autoHarvest(c, userId) {
     }
   }
   return touched.size
+}
+
+/** Mark the sowings that were ready during a closure that has started. The mark stays even if the closure is later changed or removed. */
+async function holdForBreaks(c, userId, sowings, today) {
+  const { rows: closed } = await c.query('select first_day::text as a, last_day::text as b from breaks where user_id = $1 and harvesting and first_day <= $2::date', [userId, today])
+  for (const s of closed.length ? sowings : []) {
+    const hit = closed.filter((x) => s.opens_on <= x.b && s.final_on >= x.a).map((x) => x.a).sort()[0]
+    if (!hit || (s.held_from && s.held_from <= hit)) continue
+    s.held_from = hit
+    await c.query('update plantings set held_from = $3 where id = $1 and user_id = $2', [s.planting_id, userId, hit])
+  }
 }
 
 const AUTOMATIC = `

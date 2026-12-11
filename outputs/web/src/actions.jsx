@@ -1,4 +1,5 @@
-import { CHANGES, invalidate, keys, useResource, write } from './data.jsx'
+import { CHANGES, invalidate, keys, peek, useResource, write } from './data.jsx'
+import { saveOnce, undoSave } from './once.js'
 import { cutParts } from './planned.js'
 import { shortName } from './art/art.jsx'
 import { toast, tryTo } from './kit.jsx'
@@ -8,50 +9,40 @@ import { NONE, addDays, daysBetween, day10, fmtShort, grams, groupBy, isoDow, is
 
 const refresh = (what) => { invalidate(...CHANGES[what]) }
 
+// Each of these is one save: all of it or none of it. Whatever happens, the screen is brought up to date straight after, so a failed press
+// shows what is really saved, and pressing again cannot save it twice (once.js).
+async function save(path, what, body, changed) {
+  try { return await saveOnce(path, what, body) } finally { refresh(changed); if (changed === 'trays') invalidate('/api/experiment') }
+}
+const undoOf = (key, changed) => async () => { try { await undoSave(key) } finally { refresh(changed); if (changed === 'trays') invalidate('/api/experiment') } }
+const done = (x, words, changed) => toast(x.repeated ? `Already saved: ${words}` : words, { undo: undoOf(x.key, changed) })
+
 /**
  * Sow: rows = [{ crop_id, crop_name, trays }]. The day, seed bag, grams of seed and medium are filled in by the app.
- * A row can also have `ways`: [{ trays, seed, medium, note }], some of its trays done differently. With `trial` they are kept side by side
- * with the rest under Trials.
+ * A row can also have `ways`: [{ trays, seed, bag, medium, note }], some of its trays done differently, each saved as its own sowing.
+ * With `trial` they are kept side by side with the rest under Trials.
  */
 export const sow = (rows, { on } = {}) => tryTo(async () => {
-  const done = [], trials = []
-  const put = async (r, trays, extra) => {
-    const x = await write('/api/plantings', { body: { crop_id: r.crop_id, trays, ...extra, ...(on && on !== isoToday() ? { sown_on: on } : {}) } })
-    done.push({ ...x, added: trays })
-    return x.id
-  }
-  for (const r of rows) {
-    const ways = r.ways ?? NONE, rest = r.trays - sum(ways, (w) => w.trays)
-    const arms = rest > 0 ? [{ variant: 'Usual', trays: rest, planting_id: await put(r, rest) }] : []
-    for (const w of ways) {
-      const planting_id = await put(r, w.trays, { ...(w.seed ? { seed_g_per_tray: Number(w.seed) } : {}), ...(w.medium ? { medium: w.medium } : {}), ...(w.note ? { notes: w.note } : {}) })
-      arms.push({ variant: wayName(w), trays: w.trays, planting_id })
-    }
-    if (!r.trial || !ways.length) continue
-    const changed = [ways.some((w) => w.seed) && 'Seed weight', ways.some((w) => w.medium) && 'Compost', ways.some((w) => w.note) && 'Note'].filter(Boolean).join(', ')
-    const t = await write('/api/experiments', { body: { title: `${shortName(r.crop_name)}: ${ways.map(wayName).join(' / ')}`.slice(0, 120), variable: changed, crop_id: r.crop_id, status: 'running', started_on: on ?? isoToday() } })
-    trials.push(t.id)
-    for (const a of arms) await write('/api/experiment-trays', { body: { experiment_id: t.id, ...a } })
-  }
-  refresh('trays'); invalidate('/api/experiment')
-  const n = sum(rows, (r) => r.trays)
-  toast(`${rows.length === 1 ? `${plural(n, 'tray')} of ${shortName(rows[0].crop_name)} sown` : `${plural(n, 'tray')} sown`}${trials.length ? `, ${plural(trials.length, 'trial')} started` : ''}`, {
-    undo: async () => {
-      for (const id of trials) await write(`/api/experiments/${id}`, { method: 'DELETE' })
-      // newest first. A sowing that joined an earlier one goes back to what it was; a new one goes altogether (and its bag closes again)
-      const have = new Map()
-      for (const d of [...done].reverse()) {
-        const now = have.get(d.id) ?? d.trays ?? d.added, left = now - d.added
-        have.set(d.id, left)
-        await (left > 0 ? write(`/api/plantings/${d.id}`, { method: 'PATCH', body: { trays: left } }) : write(`/api/plantings/${d.id}`, { method: 'DELETE' }))
-      }
-      refresh('trays'); invalidate('/api/experiment')
-    },
+  const day = on ?? isoToday()
+  const had = peek(keys.plantings)?.plantings
+  const asked = rows.map((r) => {
+    const ways = (r.ways ?? NONE).filter((w) => w.trays > 0), rest = r.trays - sum(ways, (w) => w.trays)
+    const groups = [...(rest > 0 ? [{ label: 'Usual', trays: rest }] : []), ...ways.map((w) => ({
+      label: wayName(w) || 'Usual', trays: w.trays,
+      ...(w.seed ? { seed_g_per_tray: Number(w.seed) } : {}), ...(w.bag ? { seed_batch_id: Number(w.bag) } : {}), ...(w.medium ? { medium: w.medium } : {}), ...(w.note ? { notes: w.note } : {}),
+    }))]
+    const changed = [ways.some((w) => w.seed) && 'Seed weight', ways.some((w) => w.bag) && 'Seed bag', ways.some((w) => w.medium) && 'Compost', ways.some((w) => w.note) && 'Note'].filter(Boolean).join(', ')
+    return { crop_id: r.crop_id, groups, ...(r.trial && ways.length ? { trial: { title: `${shortName(r.crop_name)}: ${ways.map(wayName).join(' / ')}`.slice(0, 120), variable: changed } } : {}) }
   })
+  const what = { ...(on && on !== isoToday() ? { on } : {}), rows: asked }
+  const sent = !had ? what : { ...what, rows: asked.map((r) => ({ ...r, expect_sown: sum(had.filter((p) => p.crop_id === r.crop_id && day10(p.sown_on) === day), (p) => p.trays) })) }
+  const x = await save('/api/sow', what, sent, 'trays')
+  const n = sum(rows, (r) => r.trays)
+  done(x, `${rows.length === 1 ? `${plural(n, 'tray')} of ${shortName(rows[0].crop_name)} sown` : `${plural(n, 'tray')} sown`}${x.trials.length ? `, ${plural(x.trials.length, 'trial')} started` : ''}`, 'trays')
 })
 
 /** "25 g seed, Coir": one way of doing some trays, in a few words. */
-export const wayName = (w) => [w.seed && `${w.seed} g seed`, w.medium, w.note].filter(Boolean).join(', ').slice(0, 80)
+export const wayName = (w) => [w.seed && `${w.seed} g seed`, w.bagName, w.medium, w.note].filter(Boolean).join(', ').slice(0, 80)
 
 /** Make a row of the sowing plan (useSowPlan) come to `n` trays still to sow; 0 leaves it out. Kept until you put it back. */
 export const setSowTrays = async (row, n) => {
@@ -75,33 +66,40 @@ export const dropSow = (row) => tryTo(async () => {
   toast(`${shortName(row.crop_name)} taken off`, { undo: async () => { await write('/api/sow-changes', { body: { changes: before } }); await invalidate(...CHANGES.days) } })
 })
 
-/** Harvest trays from one shelf tile, or of one crop (`ids` = its sowings; the oldest go first). `weight` (grams) can wait; it is for all the trays, or only `weighed` of them. `each` = their own weights, if weighed one by one. */
-export const harvest = (g, { trays = g.trays_remaining, weight = null, weighed = trays, each = null, on } = {}) => tryTo(async () => {
-  const r = await write('/api/harvests', { body: { planting_ids: g.ids ?? [g.id], trays, yield_g: weight, ...(each ? { tray_weights: each } : {}), ...(weight != null && weighed < trays ? { weighed_trays: weighed } : {}), ...(on && on !== isoToday() ? { harvested_on: on } : {}) } }, CHANGES.trays)
-  toast(`${plural(trays, 'tray')} of ${shortName(g.crop_name)} harvested${weight == null ? ', not weighed' : `, ${grams(weight)}${weighed < trays ? ` from ${plural(weighed, 'tray')}` : ''}`}`, {
-    undo: async () => { for (const id of r.ids ?? [r.id]) await write(`/api/harvests/${id}`, { method: 'DELETE' }); refresh('trays') },
-  })
-})
-
-export const bin = (g, { trays, reason }) => tryTo(async () => {
-  // a tile can stand for several sowings: take the trays from each in turn
-  const ids = g.ids ?? [g.id], made = []
-  let left = trays
-  for (const p of g.parts ?? [g]) {
-    if (left <= 0 || !ids.includes(p.id)) continue
-    const take = Math.min(left, p.trays_remaining)
-    if (take > 0) { made.push((await write('/api/discards', { body: { planting_id: p.id, trays: take, reason } })).id); left -= take }
+/**
+ * What happened to the trays of one shelf tile, or of one crop (`g.ids` = its sowings): some harvested, some thrown away, or both, in one save.
+ * The harvest takes the oldest first; what is left over simply stays growing.
+ */
+export const outcome = (g, { harvested = null, lost = null, on } = {}) => tryTo(async () => {
+  const ids = g.ids ?? [g.id]
+  const what = {
+    planting_ids: ids, ...(on && on !== isoToday() ? { on } : {}),
+    ...(harvested ? { harvest: {
+      trays: harvested.trays, yield_g: harvested.weight ?? null, ...(harvested.each ? { tray_weights: harvested.each } : {}),
+      ...(harvested.weight != null && harvested.weighed < harvested.trays ? { weighed_trays: harvested.weighed } : {}),
+    } } : {}),
+    ...(lost ? { losses: [{ trays: lost.trays, reason: lost.reason, ...(lost.notes ? { notes: lost.notes } : {}) }] } : {}),
   }
-  refresh('trays')
-  toast(`${plural(trays, 'tray')} thrown away`, { undo: async () => { for (const id of made) await write(`/api/discards/${id}`, { method: 'DELETE' }); refresh('trays') } })
+  const mine = peek(keys.plantings)?.plantings.filter((p) => ids.includes(p.id))
+  const x = await save('/api/trays/outcome', what, mine?.length === ids.length ? { ...what, expect_remaining: sum(mine, (p) => p.trays_remaining) } : what, 'trays')
+  const words = []
+  if (harvested) words.push(`${plural(harvested.trays, 'tray')} of ${shortName(g.crop_name)} harvested${harvested.weight == null ? ', not weighed' : `, ${grams(harvested.weight)}${harvested.weighed < harvested.trays ? ` from ${plural(harvested.weighed, 'tray')}` : ''}`}`)
+  if (lost) words.push(`${harvested ? `${lost.trays}` : plural(lost.trays, 'tray')} thrown away`)
+  done(x, words.join(', '), 'trays')
 })
 
+/** Harvest trays. `weight` (grams) can wait; it is for all the trays, or only `weighed` of them. `each` = their own weights, if weighed one by one. */
+export const harvest = (g, { trays = g.trays_remaining, weight = null, weighed = trays, each = null, on } = {}) => outcome(g, { harvested: { trays, weight, weighed, each }, on })
+
+export const bin = (g, { trays, reason, notes }) => outcome(g, { lost: { trays, reason, notes } })
+
+/** These orders went in full, in one save. One that the other phone has already marked is left as it is. */
 export const deliver = (orders) => tryTo(async () => {
-  for (const o of orders) await write(`/api/orders/${o.id}/deliver`, { body: {} })
-  refresh('orders')
-  toast(orders.length === 1 ? `${orders[0].customer_name}: delivered` : `${orders.length} orders delivered`, {
-    undo: async () => { for (const o of orders) await write(`/api/orders/${o.id}`, { method: 'PATCH', body: { status: 'confirmed' } }); refresh('orders') },
-  })
+  const what = { orders: orders.map((o) => ({ id: o.id })) }
+  const x = await save('/api/deliveries', what, { orders: orders.map((o) => ({ id: o.id, ...(o.lines ? { expect_qty: sum(o.lines, (l) => l.qty_ordered) } : {}) })) }, 'orders')
+  const n = x.delivered.length
+  if (!n) return toast(`Already marked delivered`)
+  done(x, `${orders.length === 1 ? `${orders[0].customer_name}: ${orders[0].shop_stock ? 'left at the shop' : 'delivered'}` : `${plural(n, 'order')} delivered`}${x.already.length ? `, ${x.already.length} already were` : ''}`, 'orders')
 })
 
 /** Everything (or `amount` of it) a customer owes, or only the invoices in `order_ids`, paid today the way they usually pay. */
@@ -164,7 +162,7 @@ export function useSowPlan() {
     const tip = guide.find((x) => x.crop_id === g[0].crop_id)
     const trays = sum(g, (x) => x.trays_to_sow)
     const planned = sum(g, (x) => Math.max(0, x.planned_trays - x.already_sown))
-    return { crop_id: g[0].crop_id, crop_name: g[0].crop_name, day: g[0].day, trays, parts: g, plan_days: g.flatMap((x) => x.plan_days ?? []), changed: g.some((x) => x.changed), planned, medium: tip?.medium ?? '', seed_each: Number(tip?.seed_g_per_tray) || null, estimated: g[0].yield_estimated === true, late: g.some((x) => x.late), deliveries: g.flatMap((x) => x.deliveries), seed_g: tip?.seed_g_per_tray ? trays * Number(tip.seed_g_per_tray) : null, soak: Number(tip?.soak_hours) || 0 }
+    return { crop_id: g[0].crop_id, crop_name: g[0].crop_name, day: g[0].day, trays, parts: g, plan_days: g.flatMap((x) => x.plan_days ?? []), changed: g.some((x) => x.changed), planned, medium: tip?.medium ?? '', seed_each: Number(tip?.seed_g_per_tray) || null, estimated: g[0].yield_estimated === true, late: g.some((x) => x.late), closed: g.some((x) => x.closed), deliveries: g.flatMap((x) => x.deliveries), seed_g: tip?.seed_g_per_tray ? trays * Number(tip.seed_g_per_tray) : null, soak: Number(tip?.soak_hours) || 0 }
   }).sort((a, b) => a.day.localeCompare(b.day) || a.crop_name.localeCompare(b.crop_name))
   return { res, rows, tooLate, left, missing: res.data?.missing, uncovered: res.data?.uncovered }
 }

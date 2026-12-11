@@ -9,6 +9,8 @@ import { useAdd } from './nav.jsx'
 import OrderForm, { isCurrent } from './OrderForm.jsx'
 import { OrderPanel, State } from './Orders.jsx'
 import { PickPaid } from './Paid.jsx'
+import { BreakList } from './Breaks.jsx'
+import ShopVisit from './ShopVisit.jsx'
 import { PIPELINE, STAGES, TYPES, about, isCustomer, makeCustomer, moveTo, notesToEdit, notesToSave, readNotes, stageName, stopBuying } from './stages.js'
 
 const TERMS = [['invoice', 'Invoice'], ['cash', 'Cash'], ['prepaid', 'Pays first'], ['sale_and_return', 'Sale or return']]
@@ -83,7 +85,7 @@ function Notes({ c }) {
   )
 }
 
-const OrderRow = ({ o, onOpen }) => <li><button type="button" className="rowhit" onClick={() => onOpen(o.id)}><span className="grow"><b>{dayName(o.delivery_date)}</b><small>{orderWords(o)}</small></span><State o={o} /><span className="mono">{money(o.total)}</span></button></li>
+const OrderRow = ({ o, onOpen }) => <li><button type="button" className="rowhit" onClick={() => onOpen(o.id)}><span className="grow"><b>{dayName(o.delivery_date)}</b><small>{orderWords(o)}</small></span><State o={o} /><span className="mono">{o.shop_stock ? '' : money(o.total)}</span></button></li>
 const useOrders = (id) => (useResource(keys.orders).data?.orders ?? NONE).filter((o) => o.customer_id === id)
 const useTotals = (id) => (useResource(keys.customerSummary).data?.customers ?? NONE).find((s) => s.customer_id === id)
 const pastOf = (orders) => { const today = isoToday(); return orders.filter((o) => o.delivery_date < today).sort((a, b) => b.delivery_date.localeCompare(a.delivery_date)).slice(0, 8) }
@@ -126,6 +128,8 @@ function CustomerPanel({ c, onClose }) {
   const [open, setOpen] = useState(null)
   const [edit, setEdit] = useState(null)
   const [pick, setPick] = useState(null)
+  const [visit, setVisit] = useState(false)
+  const shop = c.terms === 'sale_and_return' || orders.some((o) => o.shop_stock)
   const coming = comingOf(orders), past = pastOf(orders)
   const standing = [...groupBy(rota, (r) => `${r.weekday}|${r.cycle}`).values()].sort((a, b) => a[0].weekday - b[0].weekday)
   const pause = () => tryTo(async () => {
@@ -138,6 +142,7 @@ function CustomerPanel({ c, onClose }) {
       foot={<>{owed && <Btn className="tone-money" kind="tone" icon="paid" onClick={() => pay(owed)}>{owed.rows.length > 1 ? 'All paid' : 'Paid'} {money(owed.owed)}</Btn>}{owed && <Btn onClick={() => setPick(owed)}>{owed.rows.length > 1 ? 'Choose' : 'Part'}</Btn>}<Btn kind="primary" icon="plus" onClick={() => { onClose(); add('order', { customer_id: c.id }) }}>New order</Btn></>}>
       <Reach c={c} />
       <div className="two contact-2"><Btn icon={c.active ? 'pause' : 'play'} onClick={pause}>{c.active ? 'Pause' : 'Resume'}</Btn><Btn icon="x" onClick={() => stopBuying(c, orders)}>Stopped buying</Btn></div>
+      {shop && <Btn kind="tone" icon="box" onClick={() => setVisit(true)}>Shop visit: count and restock</Btn>}
       <Chips label="Show" value={tab} onChange={setTab} options={[['now', 'Orders', 'orders'], ['prices', 'Prices', 'tag'], ['details', 'Details', 'edit']]} />
       {tab === 'now' && <>
         <Totals sum={sum} owed={owed} />
@@ -149,6 +154,7 @@ function CustomerPanel({ c, onClose }) {
             </button>
           )) : <p className="muted">None. They order when they like.</p>}
         </div>
+        <div className="group"><h3><Icon name="calendar" />Away</h3><BreakList customer={c} /></div>
         {coming.length > 0 && <div className="group"><h3><Icon name="calendar" />Coming</h3><ul className="rows panel">{coming.map((o) => <OrderRow key={o.id} o={o} onOpen={setOpen} />)}</ul></div>}
         {past.length > 0 && <div className="group"><h3><Icon name="history" />Before</h3><ul className="rows panel">{past.map((o) => <OrderRow key={o.id} o={o} onOpen={setOpen} />)}</ul></div>}
       </>}
@@ -157,6 +163,7 @@ function CustomerPanel({ c, onClose }) {
       {open && <OrderPanel id={open} onClose={() => setOpen(null)} />}
       {edit && <OrderForm {...edit} onClose={() => setEdit(null)} />}
       {pick && <PickPaid o={pick} onClose={() => setPick(null)} />}
+      {visit && <ShopVisit c={c} onClose={() => setVisit(false)} />}
     </Sheet>
   )
 }

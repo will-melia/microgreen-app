@@ -71,6 +71,9 @@ export async function write(path, { method = 'POST', body } = {}, refresh = []) 
   return r
 }
 
+/** What is cached for `key` right now, without fetching: what the screen is showing. */
+export const peek = (key) => store.get(key)?.data
+
 /** Forget everything (sign-out), so the next person on this browser never sees the last person's numbers. */
 export function clearData() {
   store.clear()
@@ -93,6 +96,7 @@ export const keys = {
   harvests: '/api/harvests',
   harvestPlan: '/api/harvest-plan',
   dayMoves: '/api/day-moves',
+  breaks: '/api/breaks',
   discards: '/api/discards',
   yield: '/api/yield',
   guide: '/api/guide',
@@ -117,15 +121,16 @@ export const keys = {
 const MONEY = ['/api/profit', '/api/sales', '/api/receivables', '/api/customers/summary']
 export const CHANGES = {
   trays: ['/api/plantings', '/api/harvests', '/api/discards', '/api/yield', '/api/forecast', '/api/harvest-plan', '/api/seed-batches', '/api/costs/per-tray', '/api/products/costs', '/api/profit', '/api/experiments'],
-  orders: ['/api/orders', '/api/products?one_off', '/api/packing', '/api/forecast', '/api/harvest-plan', '/api/customers', ...MONEY],       // an order can make a prospect a customer
+  orders: ['/api/orders', '/api/shops', '/api/breaks', '/api/products?one_off', '/api/packing', '/api/forecast', '/api/harvest-plan', '/api/customers', ...MONEY],       // an order can make a prospect a customer
   standing: ['/api/rota', '/api/customers', '/api/orders', '/api/packing', '/api/forecast', '/api/harvest-plan', '/api/settings', ...MONEY],
   products: ['/api/products', '/api/orders', '/api/packing', '/api/forecast', '/api/harvest-plan', '/api/costs', ...MONEY],
   costs: ['/api/costs', '/api/products/costs', '/api/seed-batches', '/api/plantings', '/api/orders', ...MONEY],
+  breaks: ['/api/breaks', '/api/orders', '/api/packing', '/api/forecast', '/api/harvest-plan', '/api/plantings', '/api/harvests', '/api/customers', ...MONEY],
   days: ['/api/day-moves', '/api/forecast', '/api/harvest-plan', '/api/plantings', '/api/harvests', '/api/settings', '/api/guide', '/api/rota', '/api/orders', '/api/packing', ...MONEY],
   crops: ['/api/crops', '/api/guide', '/api/plantings', '/api/harvests', '/api/forecast', '/api/harvest-plan', '/api/costs', '/api/products', '/api/packing', '/api/orders', ...MONEY],
 }
 
-const preloadKeys = () => [keys.me, keys.crops, keys.settings, keys.orders, keys.forecast(), keys.harvestPlan, keys.dayMoves, keys.plantings, keys.guide, keys.receivables, keys.customers, keys.products, keys.oneOffs,
+const preloadKeys = () => [keys.me, keys.crops, keys.settings, keys.orders, keys.forecast(), keys.harvestPlan, keys.dayMoves, keys.breaks, keys.plantings, keys.guide, keys.receivables, keys.customers, keys.products, keys.oneOffs,
   keys.rota, keys.seed, keys.yield, keys.harvests, keys.discards, keys.productCosts, keys.customerSummary, keys.salesCustomers, keys.salesWeekly(), keys.profitWeeks, keys.perTray,
   keys.costItems, keys.purchases, keys.recipes, keys.equipment, keys.overheads, keys.costSettings]
 

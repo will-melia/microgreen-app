@@ -60,3 +60,5 @@
 .lane-note { border-bottom: 1px solid var(--line); } .lane-moved, .lane-note p { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 12px; font-size: 13.5px; color: var(--soft); font-weight: 600; } .lane-more .lane-moved { padding: 8px 0; }
 .lane .rows.lane-left > li { min-height: 40px; padding: 4px 0; font-size: 13.5px; color: var(--soft); }
 @media print { .strip, .hints, .sow-links { display: none; } }
+.sow-more { display: grid; gap: 6px; } .sow-more > .textlink { justify-self: start; text-align: left; display: inline-flex; align-items: center; gap: 4px; min-height: 36px; }
+.lane .rows > li.drop { flex-wrap: wrap; row-gap: 2px; } .lane .rows > li.drop > .rowhit { flex: 1 1 0; min-width: 0; } .hand-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

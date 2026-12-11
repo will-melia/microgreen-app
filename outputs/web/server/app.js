@@ -21,6 +21,9 @@ import { router as ordersRouter } from './orders.js'
 import { router as packingRouter } from './packing.js'
 import { router as reportsRouter } from './reports.js'
 import { router as experimentsRouter } from './experiments.js'
+import { router as savesRouter } from './saves.js'
+import { router as breaksRouter } from './breakroutes.js'
+import { router as shopsRouter } from './shops.js'
 import { router as billingRouter } from './billing.js'
 
 export function createApp() {
@@ -49,7 +52,7 @@ export function createApp() {
   app.use('/api/billing', billingRouter)
   // Everything below needs a signed-in user and runs its queries as that user (req.db, row-level security).
   // (reports before sales: /rota/week must win over /rota/:id)
-  for (const r of [settingsRouter, daysRouter, cropsRouter, growRouter, costsRouter, reportsRouter, salesRouter, productsRouter, ordersRouter, packingRouter, experimentsRouter]) {
+  for (const r of [settingsRouter, daysRouter, cropsRouter, growRouter, costsRouter, reportsRouter, salesRouter, productsRouter, ordersRouter, packingRouter, experimentsRouter, savesRouter, breaksRouter, shopsRouter]) {
     app.use('/api', r)
   }
   app.use('/api', (_req, res) => res.status(404).json({ ok: false, error: 'Not found.' }))

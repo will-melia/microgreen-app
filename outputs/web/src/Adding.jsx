@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { sow, useSowPlan } from './actions.jsx'
+import { sow, useSowPlan, wayName } from './actions.jsx'
+import { Ways, sowing } from './SowRow.jsx'
 import Icon from './art/icons.jsx'
 import { BagArt, CropArt, ProductArt, TrayArt, shortName } from './art/art.jsx'
 import OrderForm from './OrderForm.jsx'
@@ -45,7 +46,9 @@ function SowForm({ day, onClose }) {
   const lastSown = (id) => day10(plantings.find((p) => p.crop_id === id)?.sown_on)
   const need = (id) => due.find((d) => d.crop_id === id)?.trays ?? 0
   const list = [...crops].sort((a, b) => (need(b.id) > 0) - (need(a.id) > 0) || lastSown(b.id).localeCompare(lastSown(a.id)) || a.name.localeCompare(b.name))
-  const rows = list.filter((c) => Number(n[c.id]) > 0).map((c) => ({ crop_id: c.id, crop_name: c.name, trays: Number(n[c.id]) }))
+  const [details, setDetails] = useState({})                                 // crop id -> what is done differently with some of its trays
+  const rows = list.filter((c) => Number(n[c.id]) > 0).map((c) => sowing({ crop_id: c.id, crop_name: c.name, trays: Number(n[c.id]) }, details[c.id]))
+  const setCrop = (id) => (patch) => setDetails((was) => ({ ...was, [id]: { ...was[id], ...patch } }))
   const total = rows.reduce((a, r) => a + r.trays, 0)
   const save = async () => { setBusy(true); if (await sow(rows, { on })) onClose(); else setBusy(false) }
   return (
@@ -55,6 +58,20 @@ function SowForm({ day, onClose }) {
       {due.length > 0 && <button type="button" className="again" onClick={() => setN(total ? {} : Object.fromEntries(due.map((d) => [d.crop_id, d.trays])))}><Icon name={total ? 'undo' : 'check'} /><span><b>{total ? 'Start again' : planDay === today ? 'Fill in what is due today' : `Fill in the plan for ${fmtDay(planDay)}`}</b><small>{total ? rows.map((r) => `${r.trays} ${shortName(r.crop_name)}`).join(', ') : due.map((d) => `${d.trays} ${shortName(d.crop_name)}`).join(', ')}</small></span></button>}
       <Tiles unit="trays" max={10000} value={n} onChange={setN} empty={<Empty title="No crops yet" art={<Icon name="crops" size={56} />}>Pick what you grow under Crops first.</Empty>}
         items={list.map((c) => ({ id: c.id, name: shortName(c.name), full: c.name, art: <CropArt crop={c} size={60} />, sub: perTray(c.id), flag: need(c.id) ? `${need(c.id)} due` : null }))} />
+      {rows.length > 0 && !future && <div className="group">
+        <h3><Icon name="note" />Done any differently? <small className="muted">Only if you want</small></h3>
+        {rows.map((r) => {
+          const st = details[r.crop_id] ?? {}, tip = guide.find((x) => x.crop_id === r.crop_id)
+          const other = r.trays - r.ways.reduce((a, w) => a + w.trays, 0)
+          return (
+            <div key={r.crop_id} className="sow-more">
+              <button type="button" className="textlink" aria-expanded={!!st.open} onClick={() => setCrop(r.crop_id)({ open: !st.open })}><Icon name="down" />{shortName(r.crop_name)}, {plural(r.trays, 'tray')}: seed, bag, compost, note</button>
+              {r.ways.length > 0 && <p className="sow-plan">{r.ways.map((w) => `${plural(w.trays, 'tray')}: ${wayName(w)}`).join(' · ')}{other > 0 ? ` · ${other} as usual` : ''}</p>}
+              {st.open && <Ways r={{ crop_id: r.crop_id, seed_each: Number(tip?.seed_g_per_tray) || null, medium: tip?.medium ?? '' }} trays={r.trays} st={st} set={setCrop(r.crop_id)} />}
+            </div>
+          )
+        })}
+      </div>}
     </Sheet>
   )
 }

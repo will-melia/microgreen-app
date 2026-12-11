@@ -8,6 +8,8 @@ import { logLineCost, logPlantingCost } from './snapshots.js'
 import { PRODUCT_UNIT, addDays, dueDeliveries, makeRotaOrder, todayIso } from './rota.js'
 import { deliverOrder, upToDate } from './automatic.js'
 import { writeLines } from './products.js'
+import { inBreak } from './breaks.js'
+import { leaveDrop } from './shops.js'
 
 // Orders, their lines and payments, and generating orders from the standing-order rota. All per user (req.db).
 //
@@ -21,6 +23,8 @@ const pence = (n) => Math.round(n * 100) / 100
 
 const ORDER_COLS = `t.order_id as id, t.customer_id, c.name as customer_name, t.delivery_date::text as delivery_date,
   o.moved_from::text as moved_from, o.is_estimate, o.date_verified, o.booked_on::text as booked_on, o.import_ref,
+  o.missed_at, o.missed_note, o.held_status, o.break_choice, o.shop_stock, o.shop_left, o.shop_bill_for,
+  ${inBreak('o')} as in_break,
   o.order_date::text as order_date, t.source, t.status, o.invoice_ref, o.invoiced_on::text as invoiced_on, o.notes,
   t.lines_total::float8 as lines_total, t.delivery_charge::float8 as delivery_charge, t.total::float8 as total,
   t.amount_paid::float8 as amount_paid, t.balance_owed::float8 as balance_owed, t.last_paid_on::text as last_paid_on,
@@ -31,7 +35,7 @@ const ORDER_FROM = `from order_totals t
   join customers c on c.id = t.customer_id and c.user_id = t.user_id
   left join lateral (select sum(line_cost) as cost, count(*) filter (where unit_cost is null and qty_sold > 0) as unpriced
                        from order_lines where order_id = t.order_id and user_id = t.user_id) k on true`
-const LINE_COLS = `l.id, l.product_id, pr.name as product_name, coalesce(pr.one_off, false) as one_off, l.crop_id, c.name as crop_name, coalesce(pr.name, c.name) as name, l.unit, l.qty_ordered, l.qty_delivered, l.qty_returned, l.qty_sold,
+const LINE_COLS = `l.id, l.product_id, pr.name as product_name, coalesce(pr.one_off, false) as one_off, l.crop_id, c.name as crop_name, coalesce(pr.name, c.name) as name, l.unit, l.qty_ordered, l.qty_delivered, l.qty_returned, l.qty_sold, l.shop_sold,
   l.unit_price::float8 as unit_price, l.line_total::float8 as line_total, l.notes,
   l.unit_cost::float8 as unit_cost, l.line_cost::float8 as line_cost, (l.line_total - l.line_cost)::float8 as line_profit,
   l.cost_logged_at, l.cost_snapshot`
@@ -236,15 +240,19 @@ router.put('/orders/:id', async (req, res) => {
   if (!Array.isArray(b.lines) || b.lines.length < 1 || b.lines.length > 100) throw new HttpError(400, 'An order needs 1 to 100 lines.')
   await req.db.tx(async (c) => {
     const { rows: [o] } = await c.query(
-      'select customer_id, status, order_date::text as order_date, delivery_date::text as delivery_date from orders where id = $1 and user_id = $2 for update', [oid, uid])
+      'select customer_id, status, shop_stock, shop_left, order_date::text as order_date, delivery_date::text as delivery_date from orders where id = $1 and user_id = $2 for update', [oid, uid])
     if (!o) throw new HttpError(404, 'Order not found.')
     if (o.status === 'cancelled') throw new HttpError(409, 'This order is cancelled. Restore it before changing it.')
+    if (o.shop_stock) {
+      const { rowCount } = await c.query('select 1 from order_lines where order_id = $1 and user_id = $2 and shop_sold is not null', [oid, uid])
+      if (rowCount) throw new HttpError(409, 'This shop drop has been counted. Correct it from the shop visit.')
+    }
     const set = withOrderDate(head, o)
     const cols = Object.keys(set)
     if (cols.length) await c.query(`update orders set ${cols.map((k, i) => `${k} = $${i + 3}`).join(', ')} where id = $1 and user_id = $2`, [oid, uid, ...cols.map((k) => set[k])])
     await touched(c, uid, oid)
     const onDate = set.delivery_date ?? o.delivery_date
-    const { rows: had } = await c.query('select id, qty_delivered, qty_returned, unit_price::float8 as unit_price from order_lines where order_id = $1 and user_id = $2', [oid, uid])
+    const { rows: had } = await c.query('select id, qty_ordered, qty_delivered, qty_returned, unit_price::float8 as unit_price from order_lines where order_id = $1 and user_id = $2', [oid, uid])
     const byId = new Map(had.map((l) => [l.id, l]))
     const keep = new Set(b.lines.filter((l) => l?.id != null && l.id !== '').map((l) => idOf(l.id, 'line')))
     for (const id of keep) if (!byId.has(id)) throw new HttpError(404, `Line ${id} is not on this order.`)
@@ -256,7 +264,9 @@ router.put('/orders/:id', async (req, res) => {
       const price = num(raw.unit_price, 'Unit price', { max: 100000 })
       if (raw.id != null && raw.id !== '') {
         const prev = byId.get(Number(raw.id))
-        const delivered = o.status !== 'delivered' ? prev.qty_delivered
+        // stock already with a shop: a changed quantity is what is there; an unchanged one keeps what really went (it may have been short)
+        const delivered = o.shop_left ? (qty === prev.qty_ordered ? prev.qty_delivered : qty)
+          : o.status !== 'delivered' ? prev.qty_delivered
           : raw.qty_delivered == null || raw.qty_delivered === '' ? prev.qty_delivered ?? qty : int(raw.qty_delivered, 'Quantity delivered', { min: 0, max: 100000 })
         const returned = raw.qty_returned == null || raw.qty_returned === '' ? ('qty_returned' in raw ? 0 : prev.qty_returned) : int(raw.qty_returned, 'Quantity returned', { min: 0, max: 100000 })
         await c.query('update order_lines set qty_ordered = $3, unit_price = $4, qty_delivered = $5, qty_returned = $6 where id = $1 and user_id = $2',
@@ -266,7 +276,7 @@ router.put('/orders/:id', async (req, res) => {
         const unit = unitFor(l, settings.default_unit)
         const { rows: [n] } = await c.query(
           'insert into order_lines (user_id, order_id, product_id, crop_id, qty_ordered, qty_delivered, unit, unit_price, notes) values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id',
-          [uid, oid, await productOf(c, uid, l), l.crop_id ?? null, qty, o.status === 'delivered' ? qty : null, unit, await priceFor(c, o.customer_id, l, unit, onDate, price), l.notes ?? null])
+          [uid, oid, await productOf(c, uid, l), l.crop_id ?? null, qty, o.status === 'delivered' || o.shop_left ? qty : null, unit, await priceFor(c, o.customer_id, l, unit, onDate, price), l.notes ?? null])
         await logLineCost(c, uid, n.id)
       }
     }
@@ -274,7 +284,7 @@ router.put('/orders/:id', async (req, res) => {
     // A one-off always has its price, even a free one.
     // An estimate stays a draft however well it is priced: somebody has to say the quantities are right.
     if (o.status === 'draft' && onDate >= todayIso()) {
-      await c.query(`update orders set status = 'confirmed' where id = $1 and user_id = $2 and not is_estimate and not exists (
+      await c.query(`update orders set status = 'confirmed' where id = $1 and user_id = $2 and not is_estimate and not shop_stock and not exists (
                        select 1 from order_lines l left join products p on p.id = l.product_id and p.user_id = l.user_id
                         where l.order_id = $1 and l.user_id = $2 and l.unit_price <= 0 and not coalesce(p.one_off, false))`, [oid, uid])
     }
@@ -314,10 +324,16 @@ router.patch('/orders/:id', async (req, res) => {
   const cols = Object.keys(v)
   if (!cols.length) throw new HttpError(400, 'Nothing to change.')
   await req.db.tx(async (c) => {
-    const { rows: [o] } = await c.query('select status from orders where id = $1 and user_id = $2 for update', [oid, req.auth.userId])
+    const { rows: [o] } = await c.query('select status, shop_stock from orders where id = $1 and user_id = $2 for update', [oid, req.auth.userId])
     if (!o) throw new HttpError(404, 'Order not found.')
+    if (o.shop_stock && (v.status === 'confirmed' || v.status === 'delivered')) throw new HttpError(409, 'Stock left with a shop is not owed until it is counted as sold.')
+    if (v.status === 'cancelled') await noBill(c, req.auth.userId, oid)
     await c.query(`update orders set ${cols.map((k, i) => `${k} = $${i + 3}`).join(', ')} where id = $1 and user_id = $2`,
       [oid, req.auth.userId, ...cols.map((k) => v[k])])
+    // putting an order back on during a break is saying it is going
+    if (v.status && v.status !== 'cancelled' && o.status === 'cancelled') {
+      await c.query(`update orders o set break_choice = 'keep' where o.id = $1 and o.user_id = $2 and ${inBreak('o')}`, [oid, req.auth.userId])
+    }
     // taking back "delivered" changes nothing in it, and neither does only moving the day: it still follows its standing order
     if (cols.join() !== 'delivery_date' && (o.status !== 'delivered' || cols.length > 1)) await touched(c, req.auth.userId, oid)
     // a new delivery day is a fresh start: that one is marked delivered by itself again once it has passed
@@ -341,6 +357,7 @@ const ORDER_EDIT = {
 // does not bring it back and the packing list does not ask for it.
 router.delete('/orders/:id', async (req, res) => {
   await req.db.tx(async (c) => {
+    await noBill(c, req.auth.userId, idOf(req.params.id, 'order'))
     const { rows: [o] } = await c.query(
       'delete from orders where id = $1 and user_id = $2 returning customer_id, source, rota_date::text as rota_date', [idOf(req.params.id, 'order'), req.auth.userId])
     if (!o) throw new HttpError(404, 'Order not found.')
@@ -348,6 +365,10 @@ router.delete('/orders/:id', async (req, res) => {
   })
   res.json({ ok: true })
 })
+async function noBill(c, userId, orderId) {
+  const { rowCount } = await c.query("select 1 from orders where user_id = $1 and shop_bill_for = $2 and status <> 'cancelled'", [userId, orderId])
+  if (rowCount) throw new HttpError(409, 'What sold from this drop has been billed. Correct the count from the shop visit instead.')
+}
 const skipRota = (c, userId, customerId, day) => c.query(
   'insert into rota_skips (user_id, customer_id, rota_date) values ($1, $2, $3) on conflict do nothing', [userId, customerId, day])
 
@@ -358,7 +379,7 @@ router.post('/orders/:id/deliver', async (req, res) => {
   const given = body(req).lines
   if (given != null && (!Array.isArray(given) || given.length > 100)) throw new HttpError(400, 'lines must be a list.')
   await req.db.tx(async (c) => {
-    const { rows: [o] } = await c.query('select status from orders where id = $1 and user_id = $2 for update', [oid, req.auth.userId])
+    const { rows: [o] } = await c.query('select status, shop_stock from orders where id = $1 and user_id = $2 for update', [oid, req.auth.userId])
     if (!o) throw new HttpError(404, 'Order not found.')
     if (o.status === 'cancelled') throw new HttpError(409, 'A cancelled order cannot be delivered.')
     for (const l of given ?? []) {
@@ -370,9 +391,41 @@ router.post('/orders/:id/deliver', async (req, res) => {
         [lid, oid, req.auth.userId, delivered, returned])
       if (!rowCount) throw new HttpError(404, `Line ${lid} is not on this order.`)
     }
-    await deliverOrder(c, req.auth.userId, oid)
+    if (given?.length) {
+      const { rows: [went] } = await c.query(
+        "select count(*) filter (where qty_delivered is null or qty_delivered > 0)::int as some, count(*)::int as n from order_lines where order_id = $1 and user_id = $2 and unit is distinct from 'receipt'", [oid, req.auth.userId])
+      if (went.n && !went.some) throw new HttpError(400, 'Nothing was delivered on any line. Mark the stop as missed instead.')
+    }
+    // stock for a sale-or-return shop is left there, not sold: nothing is owed until it is counted
+    if (o.shop_stock) await leaveDrop(c, req.auth.userId, oid, true)
+    else await deliverOrder(c, req.auth.userId, oid)
   })
   res.json({ ok: true, order: await loadOrder(req.db, req.auth.userId, oid) })
+})
+
+// The stop did not happen. The order is kept (cancelled, with missed_at), so nothing is owed for it and nothing marks it delivered later,
+// not even after its day has passed. "Put it back on" (PATCH status) clears the mark.
+router.post('/orders/:id/missed', async (req, res) => {
+  const oid = idOf(req.params.id, 'order')
+  const uid = req.auth.userId
+  const note = text(body(req).note, 'Note', 500)
+  await req.db.tx(async (c) => {
+    const { rows: [o] } = await c.query('select status, missed_at, delivery_date::text as day, shop_stock, shop_bill_for from orders where id = $1 and user_id = $2 for update', [oid, uid])
+    if (!o) throw new HttpError(404, 'Order not found.')
+    if (o.missed_at) return
+    if (o.shop_bill_for != null) throw new HttpError(409, 'This is the bill for what sold at a shop: there is no stop to miss.')
+    if (o.shop_stock) {
+      const { rowCount } = await c.query('select 1 from order_lines where order_id = $1 and user_id = $2 and shop_sold is not null', [oid, uid])
+      if (rowCount) throw new HttpError(409, 'This shop drop has been counted, so it did get there.')
+    }
+    if (o.status === 'cancelled') throw new HttpError(409, 'This order is cancelled already.')
+    if (o.status === 'draft' && !o.shop_stock) throw new HttpError(409, 'This order is still a draft.')
+    if (o.day > todayIso()) throw new HttpError(409, 'That delivery has not come yet. Move it or cancel it instead.')
+    await c.query(`update orders set status = 'cancelled', missed_at = now(), missed_note = $3, auto_deliver = false, follows_rota = false, shop_left = false
+                    where id = $1 and user_id = $2`, [oid, uid, note])
+    await c.query('update order_lines set qty_delivered = null, qty_returned = 0 where order_id = $1 and user_id = $2', [oid, uid])
+  })
+  res.json({ ok: true, order: await loadOrder(req.db, uid, oid) })
 })
 
 // ---- lines ---------------------------------------------------------------------------------

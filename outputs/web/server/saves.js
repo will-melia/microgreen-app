@@ -1,0 +1,194 @@
+import { Router } from 'express'
+import { scoped } from './auth/middleware.js'
+import { HttpError } from './auth/validate.js'
+import { body, id, int, text } from './input.js'
+import { deliverOrder } from './automatic.js'
+import { leaveDrop } from './shops.js'
+import { closeUnusedBag, cropExists, discardTrays, harvestOf, harvestTrays, lockSowings, lossOf, lostOnOf, refreshStats, sowOne, sowingOf, sownOnOf, traysAccountedFor } from './grow.js'
+import { keyOf, once } from './once.js'
+import { todayIso } from './dates.js'
+
+// The one-press saves: everything on the screen goes in one go or none of it does, so there is never half a batch to untangle.
+// Each takes the key the page made for it (once.js): sending it again answers "already saved", and POST /undo reverses exactly what it did.
+// `expect_*` is what the page was showing: when another phone has changed it since, nothing is saved and the page says so.
+export const router = Router()
+router.use(scoped)
+
+const list = (v, label, most) => {
+  if (!Array.isArray(v) || !v.length || v.length > most) throw new HttpError(400, `${label} is empty or too long.`)
+  return v
+}
+const trayWord = (n) => `${n} tray${n === 1 ? '' : 's'}`
+
+// ---- sowing ------------------------------------------------------------------------------------
+// { key, on?, rows: [{ crop_id, expect_sown?, groups: [{ trays, label?, seed_g_per_tray?, seed_batch_id?, medium?, notes? }], trial?: { title, variable } }] }
+router.post('/sow', async (req, res) => {
+  const b = body(req)
+  const uid = req.auth.userId
+  const sownOn = sownOnOf(b.on)
+  const rows = list(b.rows, 'The list of sowings', 60).map((r) => ({
+    cropId: id(r?.crop_id, 'crop'),
+    expect: r.expect_sown == null ? null : int(r.expect_sown, 'Trays already sown', { min: 0, max: 1000000 }),
+    groups: list(r.groups, 'A sowing', 12).map((g) => ({ ...sowingOf(g ?? {}), label: text(g?.label, 'Group name', 80) ?? 'Usual' })),
+    trial: r.trial ? { title: text(r.trial.title, 'Trial name', 120) || 'Trial', variable: text(r.trial.variable, 'What you changed', 200) || 'Sowing' } : null,
+  }))
+  const key = keyOf(b.key)
+  const out = await req.db.tx((c) => once(c, uid, key, 'sow', async () => {
+    await c.query("select pg_advisory_xact_lock(hashtext('sow:' || $1))", [uid])
+    for (const r of rows) {
+      await cropExists(c, r.cropId)
+      if (r.expect == null) continue
+      const { rows: [had] } = await c.query(
+        `select coalesce(sum(trays), 0)::int as n, (select name from crops where id = $2) as name from plantings where user_id = $1 and crop_id = $2 and sown_on = $3`,
+        [uid, r.cropId, sownOn])
+      if (had.n !== r.expect) {
+        throw new HttpError(409, `${had.name}: ${trayWord(had.n)} are written down for that day now, not the ${r.expect} this screen was showing (another phone, or an earlier try). Nothing was saved. Check the numbers and press again.`)
+      }
+    }
+    const done = [], trials = []
+    for (const r of rows) {
+      const arms = []
+      for (const g of r.groups) {
+        const x = await sowOne(c, uid, r.cropId, sownOn, g)
+        done.push({ id: x.id, added: g.trays, seed_batch_id: x.seed_batch_id })
+        arms.push({ variant: g.label, trays: g.trays, planting: x.id })
+      }
+      if (!r.trial || arms.length < 2) continue
+      const { rows: [t] } = await c.query(
+        "insert into experiments (user_id, title, variable, crop_id, status, started_on) values ($1,$2,$3,$4,'running',$5) returning id",
+        [uid, r.trial.title, r.trial.variable, r.cropId, sownOn])
+      for (const a of arms) await c.query('insert into experiment_trays (user_id, experiment_id, variant, planting_id, trays) values ($1,$2,$3,$4,$5)', [uid, t.id, a.variant, a.planting, a.trays])
+      trials.push(t.id)
+    }
+    return { done, trials, trays: done.reduce((a, d) => a + d.added, 0) }
+  }))
+  res.status(out.repeated ? 200 : 201).json({ ok: true, ...out })
+})
+
+async function undoSow(c, uid, { done, trials }) {
+  if (trials.length) await c.query('delete from experiments where user_id = $1 and id = any($2::bigint[])', [uid, trials])
+  // newest first. A sowing that joined an earlier one goes back to what it was; a new one goes altogether (and its bag closes again)
+  for (const d of [...done].reverse()) {
+    const { rows: [p] } = await c.query('select id, trays, crop_id, seed_batch_id from plantings where id = $1 and user_id = $2 for update', [d.id, uid])
+    if (!p) continue
+    const left = p.trays - d.added
+    await c.query('delete from harvests where planting_id = $1 and user_id = $2 and automatic', [p.id, uid])
+    if (await traysAccountedFor(c, uid, p.id) > Math.max(left, 0)) {
+      throw new HttpError(409, 'Some of those trays have been harvested or thrown away since, so this cannot be undone. Change them under Trays.')
+    }
+    if (left > 0) await c.query('update plantings set trays = $3 where id = $1 and user_id = $2', [p.id, uid, left])
+    else {
+      await c.query('update experiment_trays set planting_id = null where planting_id = $1 and user_id = $2', [p.id, uid])
+      await c.query('delete from plantings where id = $1 and user_id = $2', [p.id, uid])
+      await closeUnusedBag(c, uid, p.seed_batch_id)
+    }
+    await refreshStats(c, uid, p.crop_id)
+  }
+}
+
+// ---- what happened to some trays: harvested, thrown away, or both ------------------------------
+// { key, planting_ids, on?, expect_remaining?, harvest?: { trays, yield_g?, weighed_trays?, tray_weights?, notes? }, losses?: [{ trays, reason, notes? }] }
+// The harvest comes off the oldest sowing first (as always); what is lost comes off what is left, in the order the sowings were sent.
+router.post('/trays/outcome', async (req, res) => {
+  const b = body(req)
+  const uid = req.auth.userId
+  const pids = [...new Set(list(b.planting_ids, 'The list of sowings', 200).map((x) => id(x, 'planting')))]
+  const losses = b.losses == null || (Array.isArray(b.losses) && !b.losses.length) ? [] : list(b.losses, 'The losses', 10).map((l) => lossOf(l ?? {}))
+  const harvest = b.harvest ? harvestOf({ ...b.harvest, planting_ids: pids, harvested_on: b.on }) : null
+  if (!harvest && !losses.length) throw new HttpError(400, 'Say how many were harvested or thrown away.')
+  const lostOn = losses.length ? lostOnOf(b.on || todayIso()) : null
+  const expect = b.expect_remaining == null ? null : int(b.expect_remaining, 'Trays left', { min: 0, max: 1000000 })
+  const key = keyOf(b.key)
+  const out = await req.db.tx((c) => once(c, uid, key, 'trays', async () => {
+    // the app writes down past harvests by itself: not while a past day is being filled in
+    if ((harvest?.harvestedOn ?? lostOn) < todayIso()) await c.query("select pg_advisory_xact_lock(hashtext('automatic:' || $1))", [uid])
+    const ps = await lockSowings(c, uid, pids)
+    const free = async (p) => p.trays - await traysAccountedFor(c, uid, p.id)
+    const remaining = async () => { let n = 0; for (const p of ps) n += await free(p); return n }
+    if (expect != null) {
+      const now = await remaining()
+      if (now !== expect) throw new HttpError(409, `${trayWord(now)} are left of these now, not ${expect} (another phone, or an earlier try). Nothing was saved. Check and press again.`)
+    }
+    const harvests = harvest ? await harvestTrays(c, uid, harvest) : []
+    const discards = []
+    for (const loss of losses) {
+      let left = loss.trays
+      for (const pid of pids) {
+        if (left <= 0) break
+        const take = pids.length === 1 ? left : Math.min(left, await free(ps.find((p) => p.id === pid)))
+        if (take <= 0) continue
+        discards.push(await discardTrays(c, uid, pid, lostOn, { ...loss, trays: take }))
+        left -= take
+      }
+      if (left > 0) throw new HttpError(409, `There are not enough trays for that: ${trayWord(left)} too many. Nothing was saved.`)
+    }
+    return { harvests, discards, crop_id: ps[0].crop_id, remaining: await remaining() }
+  }))
+  res.status(out.repeated ? 200 : 201).json({ ok: true, ...out })
+})
+
+async function undoTrays(c, uid, { harvests, discards, crop_id }) {
+  await c.query('delete from discards where user_id = $1 and id = any($2::bigint[])', [uid, discards])
+  await c.query('delete from harvests where user_id = $1 and id = any($2::bigint[])', [uid, harvests])
+  await refreshStats(c, uid, crop_id)
+}
+
+// ---- delivering several orders -----------------------------------------------------------------
+// { key, orders: [{ id, expect_qty? }] }  each in full. One already delivered (the other phone got there first) is left as it is.
+router.post('/deliveries', async (req, res) => {
+  const b = body(req)
+  const uid = req.auth.userId
+  const wanted = list(b.orders, 'The list of orders', 200).map((o) => ({ id: id(o?.id, 'order'), expect: o.expect_qty == null ? null : int(o.expect_qty, 'Quantity', { min: 0, max: 10000000 }) }))
+    .sort((x, y) => x.id - y.id)
+  const key = keyOf(b.key)
+  const out = await req.db.tx((c) => once(c, uid, key, 'deliver', async () => {
+    const delivered = [], already = []
+    for (const w of wanted) {
+      const { rows: [o] } = await c.query(
+        `select o.status, o.shop_stock, o.shop_left, o.delivery_date::text as day, cu.name from orders o join customers cu on cu.id = o.customer_id and cu.user_id = o.user_id
+          where o.id = $1 and o.user_id = $2 for update of o`, [w.id, uid])
+      if (!o) throw new HttpError(409, 'One of these orders has been deleted since. Nothing was saved. Check the list and press again.')
+      if (o.status === 'delivered' || o.shop_left) { already.push(o.name); continue }
+      if (o.status !== 'confirmed' && !(o.shop_stock && o.status === 'draft')) throw new HttpError(409, `${o.name}: that order is ${o.status === 'draft' ? 'still a draft' : 'cancelled'} now. Nothing was saved. Check the list and press again.`)
+      if (w.expect != null) {
+        const { rows: [q] } = await c.query('select coalesce(sum(qty_ordered), 0)::int as n from order_lines where order_id = $1 and user_id = $2', [w.id, uid])
+        if (q.n !== w.expect) throw new HttpError(409, `${o.name}: the order has changed since this screen loaded. Nothing was saved. Check it and press again.`)
+      }
+      if (o.shop_stock) await leaveDrop(c, uid, w.id, true)
+      else await deliverOrder(c, uid, w.id)
+      delivered.push(w.id)
+    }
+    return { delivered, already }
+  }))
+  res.json({ ok: true, ...out })
+})
+
+/** "Delivered" taken back: nothing recorded as delivered or returned, and a past day is not simply marked again. */
+export async function undeliver(c, uid, orderId) {
+  const { rows: [drop] } = await c.query('select 1 from orders where id = $1 and user_id = $2 and shop_stock and shop_left', [orderId, uid])
+  if (drop) return leaveDrop(c, uid, orderId, false)
+  const { rowCount } = await c.query("update orders set status = 'confirmed', auto_deliver = auto_deliver and delivery_date >= $3::date where id = $1 and user_id = $2 and status = 'delivered'", [orderId, uid, todayIso()])
+  if (rowCount) await c.query('update order_lines set qty_delivered = null, qty_returned = 0 where order_id = $1 and user_id = $2', [orderId, uid])
+}
+
+// ---- undo --------------------------------------------------------------------------------------
+const UNDO = {
+  sow: undoSow,
+  trays: undoTrays,
+  deliver: async (c, uid, { delivered }) => { for (const oid of delivered) await undeliver(c, uid, oid) },
+}
+
+router.post('/undo', async (req, res) => {
+  const uid = req.auth.userId
+  const key = keyOf(body(req).key)
+  if (!key) throw new HttpError(400, 'Say what to undo.')
+  await req.db.tx(async (c) => {
+    await c.query("select pg_advisory_xact_lock(hashtext('once:' || $1 || ':' || $2))", [uid, key])
+    const { rows: [had] } = await c.query('select kind, answer, undone_at from saved_requests where user_id = $1 and key = $2', [uid, key])
+    if (!had) throw new HttpError(404, 'Nothing saved to undo.')
+    if (had.undone_at) return
+    await UNDO[had.kind](c, uid, had.answer)
+    await c.query('update saved_requests set undone_at = now() where user_id = $1 and key = $2', [uid, key])
+  })
+  res.json({ ok: true })
+})

@@ -1,5 +1,10 @@
 // Dates, money and numbers. Dates are ISO 'YYYY-MM-DD' strings: calendar days, so the arithmetic on them is done in UTC. "Today" is the day at the farm.
 /** One shared empty list, so `data ?? NONE` keeps the same identity between renders (memo-friendly). */
+/** Stock for a sale-or-return shop, not yet left there: still to be taken. */
+export const toLeave = (o) => o.shop_stock && !o.shop_left && o.status === 'draft'
+/** Gone: delivered, or left with its shop. */
+export const gone = (o) => o.status === 'delivered' || (o.shop_stock && o.shop_left && o.status === 'draft')
+
 export const NONE = Object.freeze([])
 const FARM_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit' })
 export const isoToday = () => FARM_DAY.format(new Date())

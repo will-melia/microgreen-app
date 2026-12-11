@@ -13,7 +13,12 @@ router.use(scoped)
 /** Map from_date -> to_date of one kind ('sow' or 'harvest'). */
 export async function loadMoves(db, userId, kind) {
   const { rows } = await db.query('select from_date::text as f, to_date::text as t from day_moves where user_id = $1 and kind = $2', [userId, kind])
-  return new Map(rows.map((r) => [r.f, r.t]))
+  const moves = new Map(rows.map((r) => [r.f, r.t]))
+  if (kind === 'harvest') {                                       // a day you are not harvesting at all (a closure) is never a cutting day
+    const { rows: closed } = await db.query('select first_day::text as a, last_day::text as b from breaks where user_id = $1 and harvesting', [userId])
+    if (closed.length) moves.shut = (d) => closed.some((x) => d >= x.a && d <= x.b)
+  }
+  return moves
 }
 
 const FURTHEST = 14                                    // a one-off move is days, not months

@@ -1,5 +1,6 @@
 // Turning standing orders into orders. Used by the automatic step (automatic.js) and by POST /orders/generate.
 import { logLineCost } from './snapshots.js'
+import { breakOn, loadBreaks } from './breaks.js'
 
 export const PRODUCT_UNIT = 'each'
 import { todayIso } from './dates.js'
@@ -85,10 +86,12 @@ export async function keepRotaOrders(c, userId) {
     [userId, from, addDays(from, LOOK_FAR)])
   const last = have.reduce((m, o) => (o.day > m ? o.day : m), to)
   const due = await dueDeliveries(c, from, last)
+  const breaks = await loadBreaks(c, userId)
   let changed = 0
   for (const o of have) {
     if (!o.open) continue
     const want = due.get(`${o.customer_id}|${o.day}`)
+    if (!want && breakOn(breaks, 'delivering', o.day, o.customer_id)) continue          // not due because of a break: it is set aside, not ended
     const byKey = new Map(o.lines.map((l) => [keyOf(l), l]))
     const same = want && byKey.size === want.lines.size && [...want.lines].every(([k, l]) => {
       const h = byKey.get(k)

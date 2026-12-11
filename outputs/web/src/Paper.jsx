@@ -1,12 +1,13 @@
 import { Link, useParams } from 'react-router-dom'
 import { useSoldProducts } from './actions.jsx'
 import Icon from './art/icons.jsx'
-import { keys, useResource } from './data.jsx'
-import { Btn, Wait } from './kit.jsx'
+import { CHANGES, keys, useResource, write } from './data.jsx'
+import { Btn, Wait, toast, tryTo } from './kit.jsx'
 import { NONE, addDays, day10, fmt, money, num } from './lib.js'
+import { download, invoiceFileName, pdfBytes } from './pdf.js'
 
-// The paperwork for one order: an invoice (with prices and how to pay) or a delivery note (no prices). Uses the browser's own print,
-// which can also save a PDF.
+// The paperwork for one order: an invoice (with prices and how to pay) or a delivery note (no prices). Both print; an invoice is also
+// downloaded as a PDF file ready to attach. Nothing is ever sent from here.
 const full = (iso) => fmt(iso, { day: 'numeric', month: 'long', year: 'numeric' })
 
 export default function Paper({ kind }) {
@@ -28,17 +29,50 @@ export default function Paper({ kind }) {
   const done = o.status === 'delivered'
   const qty = (l) => (done && l.qty_delivered != null ? l.qty_delivered : l.qty_ordered)
   const anyBack = o.lines.some((l) => l.qty_returned > 0)
+  const short = done && o.lines.some((l) => l.qty_delivered != null && l.qty_delivered !== l.qty_ordered)      // say what was ordered as well as what came
+  const span = 3 + (anyBack ? 1 : 0) + (short ? 1 : 0)
   const inside = (l) => sold(l.product_id)
   const bad = o.status === 'draft' || o.status === 'cancelled'
+
+  // the same facts as the page below, as a file
+  const ready = invoice && !bad && !!o.invoice_ref && !!s && (!!c || customersR.data != null)
+  const fileName = invoiceFileName(o.invoice_ref, o.customer_name)
+  const makeFile = () => new File([pdfBytes({
+    title: 'Invoice',
+    from: [farm?.name || 'Your farm', ...[farm?.addressLine1, farm?.addressLine2, farm?.town, farm?.county, farm?.postcode].filter(Boolean), [farm?.phone, farm?.website].filter(Boolean).join(' · ')].filter(Boolean),
+    meta: [['Number', o.invoice_ref], ...(issued ? [['Date', full(issued)]] : []), [done ? 'Delivered' : 'Delivery', full(o.delivery_date)], ...(due ? [['Pay by', full(due)]] : [])],
+    toTitle: 'Invoice to',
+    to: [o.customer_name, ...[c?.contact_name, c?.address_line1, c?.town, c?.postcode].filter(Boolean)],
+    columns: [...(short ? ['Ordered'] : []), short ? 'Delivered' : 'Qty', ...(anyBack ? ['Returned'] : []), 'Price', 'Amount'],
+    rows: o.lines.map((l) => ({
+      name: l.name, sub: inside(l)?.crops.length > 1 ? inside(l).crops.map((x) => x.crop_name).join(', ') : '',
+      cells: [...(short ? [num(l.qty_ordered)] : []), num(qty(l)), ...(anyBack ? [String(l.qty_returned || '')] : []), money(l.unit_price), money(l.line_total)],
+    })),
+    totals: [...(o.delivery_charge > 0 ? [['Delivery', money(o.delivery_charge)]] : []), ['Total', money(o.total), true],
+      ...(o.amount_paid > 0 ? [['Paid', money(-o.amount_paid)], ['Still to pay', money(Math.max(0, o.balance_owed)), true]] : [])],
+    notes: s.payment_details && o.balance_owed > 0.004 ? [{ title: 'How to pay', text: `${s.payment_details}\nPlease use ${o.invoice_ref} as the reference.` }] : [],
+  })], fileName, { type: 'application/pdf' })
+  const save = () => { download(makeFile()); toast(`${fileName} is in your downloads`) }
+  const canShare = ready && typeof navigator.canShare === 'function' && navigator.canShare({ files: [new File([''], 'a.pdf', { type: 'application/pdf' })] })
+  const share = async () => {
+    try { await navigator.share({ files: [makeFile()], title: `Invoice ${o.invoice_ref}` }) } catch (e) { if (e.name !== 'AbortError') save() }
+  }
+  const mail = c?.email && `mailto:${c.email}?subject=${encodeURIComponent(`Invoice ${o.invoice_ref}${farm?.name ? ` from ${farm.name}` : ''}`)}&body=${encodeURIComponent(
+    `Hello,\n\nPlease find attached invoice ${o.invoice_ref} for ${money(o.total)}, ${done ? 'delivered' : 'for delivery'} ${full(o.delivery_date)}.\n\nThank you${farm?.name ? `,\n${farm.name}` : ''}`)}`
 
   return (
     <div className="paper-wrap">
       <div className="paper-bar noprint">
         <Link className="btn" to="/orders"><Icon name="left" /><span>Orders</span></Link><span className="grow" />
         {invoice ? <Link className="btn" to={`/orders/${id}/delivery-note`}><Icon name="note" /><span>Delivery note</span></Link> : !bad && o.invoice_ref && <Link className="btn" to={`/orders/${id}/invoice`}><Icon name="invoice" /><span>Invoice</span></Link>}
-        {c?.email && invoice && o.invoice_ref && <a className="btn" href={`mailto:${c.email}?subject=${encodeURIComponent(`Invoice ${o.invoice_ref}`)}`}><Icon name="mail" /><span>Email</span></a>}
-        <Btn kind="primary" icon="print" onClick={() => window.print()}>Print or PDF</Btn>
+        <Btn kind={ready || (invoice && !bad && !o.invoice_ref) ? undefined : 'primary'} icon="print" onClick={() => window.print()}>Print</Btn>
+        {ready && mail && <a className="btn" href={mail} onClick={save}><Icon name="mail" /><span>Email</span></a>}
+        {canShare && <Btn icon="link" onClick={share}>Share PDF</Btn>}
+        {ready && <Btn kind="primary" icon="invoice" onClick={save}>Download PDF</Btn>}
+        {invoice && !bad && !o.invoice_ref && <Btn kind="primary" icon="invoice" onClick={() => tryTo(() => write(`/api/orders/${o.id}/invoice`, {}, CHANGES.orders))}>Give it a number</Btn>}
       </div>
+      {ready && <p className="say noprint mb"><Icon name="mail" /><span>{mail ? <>This app cannot attach files to an email. <b>Email</b> downloads <b>{fileName}</b> and opens a message to {c.email}: attach that file, then send it yourself.</>
+        : <>There is no email address for {o.customer_name}. <b>Download PDF</b> gives you {fileName} to attach.</>} Nothing is sent from here.</span></p>}
       {invoice && !farm?.addressLine1 && <p className="say warn noprint mb">Your address is missing.<Link to="/setup">Add it</Link></p>}
       {invoice && s && !s.payment_details && <p className="say warn noprint mb">There is nothing here about how to pay you.<Link to="/setup">Add it</Link></p>}
       {invoice && bad && <p className="say warn noprint mb">This order is {o.status !== 'draft' ? 'cancelled' : o.is_estimate ? 'an estimate nobody has confirmed' : 'waiting for a price'}, so it has no invoice.</p>}
@@ -65,7 +99,7 @@ export default function Paper({ kind }) {
           {!invoice && c?.delivery_notes && <div>Drop-off: {c.delivery_notes}</div>}
         </div>
         <table>
-          <thead><tr><th>Product</th><th className="r">Qty</th>{invoice && anyBack && <th className="r">Returned</th>}{invoice && <><th className="r">Price</th><th className="r">Amount</th></>}</tr></thead>
+          <thead><tr><th>Product</th>{short && <th className="r">Ordered</th>}<th className="r">{short ? 'Delivered' : 'Qty'}</th>{invoice && anyBack && <th className="r">Returned</th>}{invoice && <><th className="r">Price</th><th className="r">Amount</th></>}</tr></thead>
           <tbody>{o.lines.map((l) => {
             const p = inside(l)
             return (
@@ -74,6 +108,7 @@ export default function Paper({ kind }) {
                   {p && (invoice ? p.crops.length > 1 : p.crops.length > 0) && <div className="paper-sub">{p.crops.map((x) => (invoice ? x.crop_name : `${x.crop_name} ${num(x.grams, 1)} g`)).join(', ')}</div>}
                   {!invoice && p?.allergens?.length > 0 && <div className="paper-sub">Contains: <b>{p.allergens.join(', ')}</b></div>}
                 </td>
+                {short && <td className="r">{num(l.qty_ordered)}</td>}
                 <td className="r">{num(qty(l))}</td>
                 {invoice && anyBack && <td className="r">{l.qty_returned || ''}</td>}
                 {invoice && <><td className="r">{money(l.unit_price)}</td><td className="r">{money(l.line_total)}</td></>}
@@ -81,11 +116,11 @@ export default function Paper({ kind }) {
             )
           })}</tbody>
           {invoice && <tfoot>
-            {o.delivery_charge > 0 && <tr><td colSpan={anyBack ? 4 : 3} className="r">Delivery</td><td className="r">{money(o.delivery_charge)}</td></tr>}
-            <tr className="paper-total"><td colSpan={anyBack ? 4 : 3} className="r">Total</td><td className="r">{money(o.total)}</td></tr>
+            {o.delivery_charge > 0 && <tr><td colSpan={span} className="r">Delivery</td><td className="r">{money(o.delivery_charge)}</td></tr>}
+            <tr className="paper-total"><td colSpan={span} className="r">Total</td><td className="r">{money(o.total)}</td></tr>
             {o.amount_paid > 0 && <>
-              <tr><td colSpan={anyBack ? 4 : 3} className="r">Paid</td><td className="r">{money(-o.amount_paid)}</td></tr>
-              <tr className="paper-total"><td colSpan={anyBack ? 4 : 3} className="r">Still to pay</td><td className="r">{money(Math.max(0, o.balance_owed))}</td></tr>
+              <tr><td colSpan={span} className="r">Paid</td><td className="r">{money(-o.amount_paid)}</td></tr>
+              <tr className="paper-total"><td colSpan={span} className="r">Still to pay</td><td className="r">{money(Math.max(0, o.balance_owed))}</td></tr>
             </>}
           </tfoot>}
         </table>

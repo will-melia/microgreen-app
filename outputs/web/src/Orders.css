@@ -30,3 +30,16 @@
 @media (max-width: 760px) { .segwrap { max-width: 100%; overflow-x: auto; } .segwrap .seg button { padding: 0 9px; } .weekbar { flex-wrap: wrap; } .weekbar .mono { flex: 1 0 100%; margin-left: 0; text-align: right; } .week.week { grid-template-columns: minmax(0, 1fr); } .day { min-height: 0; } .day.none { border: 0; padding: 0 8px; } .day.none header { opacity: .7; } .day.past { order: 1; } .weekbar .mono { font-size: 13px; }
   .stand { display: block; min-width: 0; } .stand thead { display: none; } .stand tbody, .stand tr { display: block; } .stand tr { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 8px; margin-bottom: 10px; box-shadow: var(--lift); } .stand tbody th { display: flex; align-items: baseline; gap: 8px; max-width: none; padding: 2px 4px 8px; } .stand td { display: grid; grid-template-columns: 42px 1fr; align-items: center; height: auto; margin-top: 6px; } .stand td::before { content: attr(data-day); font-weight: 700; font-size: 13.5px; color: var(--soft); } .scell { min-height: 46px; }
   .weekbar > b { min-width: 92px; font-size: 16px; } .pack { grid-template-columns: minmax(0, 1fr); } .oline-t { display: none; } .rows .otags .tag { font-size: 0; gap: 0; padding: 3px; } }
+.stops { list-style: none; } .pack .stops > li { flex-wrap: wrap; align-items: flex-start; column-gap: 8px; } .stop-no { width: 18px; padding-top: 4px; color: var(--ink-2, inherit); }
+.stops .ticky { flex: 1 1 0; align-items: flex-start; } .stop-do { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; padding-left: 26px; }
+.stops .ticky .box { width: 46px; height: auto; min-height: 40px; grid-auto-flow: row; gap: 0; } .stops .ticky .box i { font-style: normal; font-size: 11px; color: var(--c, var(--sage)); } .stops .ticky.on .box i { color: #fff; }
+.ticky.changed .box { border-color: var(--warn, #b86e00); border-style: dashed; } .i.flip { transform: rotate(180deg); } .stop-do .icon-btn:disabled { opacity: .3; }
+@media print { .stops .ticky .box { width: 24px; min-height: 24px; } }
+
+/* a sale-or-return count: the size, then what sold, what came back and the price, side by side even on a phone */
+.visit li { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.visit-name { flex: 1 1 100%; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.visit-n { flex: 1 1 80px; display: grid; gap: 2px; }
+.visit-n input { width: 100%; min-width: 0; }
+.visit-n input.worked { background: transparent; border-style: dashed; }
+.visit-sum { margin: 8px 0 0; }

@@ -7,6 +7,7 @@
 import { autoHarvest } from './autoharvest.js'
 import { keepRotaOrders, todayIso } from './rota.js'
 import { logLineCost, logPlantingCost } from './snapshots.js'
+import { inBreak, reconcileBreaks } from './breaks.js'
 
 /** Mark an order delivered. Lines with nothing recorded yet count as delivered in full. */
 export async function deliverOrder(c, userId, orderId) {
@@ -23,7 +24,9 @@ export async function deliverOrder(c, userId, orderId) {
 
 async function deliverPast(c, userId) {
   const { rows } = await c.query(
-    "select id from orders where user_id = $1 and status = 'confirmed' and auto_deliver and delivery_date < $2::date order by id for update", [userId, todayIso()])
+    // an order on a day you were closed, or the customer away, is only taken as delivered when you said to keep it
+    `select o.id from orders o where o.user_id = $1 and o.status = 'confirmed' and o.auto_deliver and o.delivery_date < $2::date
+        and (o.break_choice = 'keep' or not ${inBreak('o')}) order by o.id for update`, [userId, todayIso()])
   for (const o of rows) await deliverOrder(c, userId, o.id)
   return rows.length
 }
@@ -46,8 +49,10 @@ async function fillCosts(c, userId) {
 /** Do everything that is due for one user. Safe to run as often as you like: with nothing due it only looks. */
 export async function bringUpToDate(c, userId) {
   await c.query("select pg_advisory_xact_lock(hashtext('automatic:' || $1))", [userId])      // two pages loading at once: one does it, the other finds it done
+  const harvested = await autoHarvest(c, userId), orders = await keepRotaOrders(c, userId)
+  await reconcileBreaks(c, userId)
   return {
-    harvested: await autoHarvest(c, userId), orders: await keepRotaOrders(c, userId),
+    harvested, orders,
     delivered: await deliverPast(c, userId), costed: await fillCosts(c, userId),
   }
 }

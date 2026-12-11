@@ -15,7 +15,7 @@ const KEEPS = {
 }
 
 /** The orders to deliver on a day (today also takes any that are overdue). */
-export const toDeliver = (orders, day) => orders.filter((o) => (o.status === 'confirmed' || o.status === 'draft')
+export const toDeliver = (orders, day) => orders.filter((o) => (o.status === 'confirmed' || o.status === 'draft') && !o.shop_left
   && (o.delivery_date === day || (day === isoToday() && o.delivery_date < day && o.status === 'confirmed')))
 
 /**

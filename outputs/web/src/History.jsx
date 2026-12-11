@@ -5,7 +5,7 @@ import { CHANGES, keys, useResource, write } from './data.jsx'
 import { Btn, Empty, Err, Field, Form, Head, Seg, Sheet, Stat, Stepper, Tag, Wait, ask, toast, tryTo, useSave, useSome } from './kit.jsx'
 import { NONE, addDays, day10, fmtDay, fmtShort, grams, isoToday, money, num, pct, plural, sum } from './lib.js'
 import { Tabs } from './nav.jsx'
-import { SowingForm, reasonName } from './Trays.jsx'
+import { REASONS, SowingForm, reasonName } from './Trays.jsx'
 import { Weight, readWeight, weightOf } from './Weight.jsx'
 
 const weighedTrays = (h) => h.weighed_trays ?? h.trays                // the weight can be for only some of the trays
@@ -80,9 +80,36 @@ function OneSowing({ p, h, d, onClose }) {
   return (
     <Sheet tone="sow" title={shortName(p.crop_name)} sub={`${plural(p.trays, 'tray')} sown ${fmtDay(p.sown_on)}`} art={<CropArt id={p.crop_id} size={46} />} onClose={onClose}>
       {h.length > 0 && <div className="group"><h3><Icon name="harvest" />Harvested</h3>{h.map((x) => <OneHarvest key={x.id} h={x} />)}</div>}
-      {d.length > 0 && <div className="group"><h3><Icon name="trash" />Thrown away</h3>{d.map((x) => <div key={x.id} className="panel row"><span className="grow"><b>{plural(x.trays, 'tray')}, {reasonName(x.reason).toLowerCase()}</b><small className="muted" style={{ display: 'block' }}>{fmtDay(x.discarded_on)}{x.notes ? ` · ${x.notes}` : ''}</small></span><Btn className="small" icon="undo" onClick={() => tryTo(() => write(`/api/discards/${x.id}`, { method: 'DELETE' }, CHANGES.trays), 'Back on the shelf')}>Put back</Btn></div>)}</div>}
+      {d.length > 0 && <div className="group"><h3><Icon name="trash" />Thrown away</h3>{d.map((x) => <OneLoss key={`${x.id}|${x.trays}|${x.reason}|${x.discarded_on}`} x={x} p={p} />)}</div>}
       <div className="group"><h3><Icon name="sow" />The sowing</h3><SowingForm p={p} onDone={onClose} /></div>
     </Sheet>
+  )
+}
+
+/** A loss, put right where it is: how many, why, when and the note. */
+function OneLoss({ x, p }) {
+  const [f, setF] = useState({ trays: x.trays, reason: x.reason, discarded_on: x.discarded_on, notes: x.notes ?? '' })
+  const [run, busy, err] = useSave()
+  const changed = Number(f.trays) !== x.trays || f.reason !== x.reason || f.discarded_on !== x.discarded_on || f.notes !== (x.notes ?? '')
+  const most = x.trays + p.trays_remaining + p.trays_unweighed              // trays the app wrote down as harvested can be taken back by a loss
+  const left = p.trays_remaining + x.trays - (Number(f.trays) || 0)
+  const save = () => run(async () => {
+    await write(`/api/discards/${x.id}`, { method: 'PATCH', body: { trays: Number(f.trays), reason: f.reason, discarded_on: f.discarded_on, notes: f.notes || null } }, CHANGES.trays)
+    toast('Loss corrected')
+  })
+  return (
+    <div className="panel"><Form onSave={save}>
+      <div className="two"><div className="field"><span>Trays lost</span><Stepper small value={f.trays} min={1} max={most} label="trays lost" onChange={(v) => setF({ ...f, trays: v })} /></div>
+        <Field label="Day"><input type="date" min={day10(p.sown_on)} max={isoToday()} value={f.discarded_on} onChange={(e) => setF({ ...f, discarded_on: e.target.value })} /></Field></div>
+      <div className="two">
+        <Field label="Why"><select value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })}>{REASONS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></Field>
+        <Field label="Note"><input type="text" maxLength={2000} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
+      </div>
+      {Number(f.trays) !== x.trays && <p className="muted" role="status"><b>After saving:</b> {left >= 0 ? `${plural(left, 'tray')} of this sowing still growing` : `${plural(-left, 'tray')} taken back from the harvest the app wrote down`}.</p>}
+      <Err msg={err} />
+      <div className="row wrap">{changed && <Btn className="small" kind="primary" icon="check" busy={busy} onClick={save}>Save</Btn>}<Btn className="small" icon="undo" onClick={() => tryTo(() => write(`/api/discards/${x.id}`, { method: 'DELETE' }, CHANGES.trays), 'Back on the shelf')}>Put back on the shelf</Btn></div>
+      <button type="submit" hidden />
+    </Form></div>
   )
 }
 

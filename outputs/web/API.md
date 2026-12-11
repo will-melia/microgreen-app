@@ -157,6 +157,24 @@ Every order line stores `unit_cost` (cost of one unit sold) and every planting s
 
 Moving one delivery is `PATCH /orders/:id { delivery_date }`: alone, it leaves the order following its standing order, and `moved_from` remembers the first day so sowing already done still counts.
 
+## Everyday exceptions (db/09_everyday.sql)
+
+One-press saves take a `key` made by the page. Sending the same key again changes nothing (`repeated: true`); `expect_*` is what the screen showed, and a mismatch saves nothing (409).
+
+| Route | Notes |
+|---|---|
+| `POST /sow` | `{ key, on?, rows: [{ crop_id, expect_sown?, groups: [{ trays, label?, seed_g_per_tray?, seed_batch_id?, medium?, notes? }], trial?: { title, variable } }] }` all rows or none |
+| `POST /trays/outcome` | `{ key, planting_ids, on?, expect_remaining?, harvest?: { trays, yield_g?, weighed_trays?, tray_weights? }, losses?: [{ trays, reason, notes? }] }` harvest and losses together |
+| `POST /deliveries` | `{ key, orders: [{ id, expect_qty? }] }` each in full; one already delivered is left as it is |
+| `POST /undo` | `{ key }` reverses exactly what a sow, trays or deliveries save did |
+| `GET /breaks` · `POST /breaks/preview` · `POST /breaks` · `PUT/DELETE /breaks/:id` | `{ first_day, last_day, customer_id?, sowing, harvesting, delivering, note, choices? }`. Preview changes nothing. Removing a break puts back what it took off; deliveries deleted for other reasons stay deleted |
+| `POST /breaks/choices` | `{ choices: { <order id>: keep\|review\|cancel } }` |
+| `POST /orders/:id/missed` | `{ note? }` the stop did not happen: kept, nothing owed, never marked delivered by itself |
+| `POST /packing/tick` · `PUT /packing/stops` | `{ day, item, on, seen, label }` · `{ day, customers: [ids in driving order] }` (kept per weekday) |
+| `GET /shops/:id` · `POST /shops/:id/visit` | sale-or-return count: `{ key, date, drop_id?, counts: [{ line_id, sold?, collected?, left?, price? }], bill?, change_invoiced?, fresh?: { date, left, lines: [{ product_id, qty, price? }] } }`. Only what sold is billed. Saved in the app only; no spreadsheet is written |
+| `POST /orders/:id/left` | `{ left }` a shop drop was left (or not) |
+| `POST /seed-batches/:id/weigh` · `DELETE /seed-batches/:id/weighings/:wid` | `{ grams, reason?, key? }` later sowings count down from it; only the latest weighing can be taken back |
+
 ## Notes for the front end
 - `api()` in `src/auth.jsx` resolves to `{ ok:false, error }` on failure rather than throwing.
 - Empty state is normal: a new user has no plantings, prices, pack weights or settings. The forecast/profit/per-tray endpoints say what is missing instead of returning zeros that look real.

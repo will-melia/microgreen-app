@@ -1,0 +1,194 @@
+import { Router } from 'express'
+import { scoped } from './auth/middleware.js'
+import { HttpError } from './auth/validate.js'
+import { body, bool, date, id, optId, text } from './input.js'
+import { addDays, todayIso } from './dates.js'
+import { breakOn, loadBreaks, reconcileBreaks, settlePast, untouched } from './breaks.js'
+import { dueDeliveries, keepRotaOrders } from './rota.js'
+import { onTheShelf } from './harvestplan.js'
+import { forecast } from './reports.js'
+import { upToDate } from './automatic.js'
+
+// Adding, changing and removing time off, with a preview that is the real thing run and then thrown away, so it cannot say one thing and do another.
+export const router = Router()
+router.use(scoped)
+
+const LONGEST = 120
+
+function parse(b) {
+  const customer_id = optId(b.customer_id, 'customer')
+  const v = {
+    customer_id, first_day: date(b.first_day, 'First day'), last_day: date(b.last_day, 'Last day'),
+    sowing: customer_id == null && b.sowing != null && bool(b.sowing, 'Sowing'), harvesting: customer_id == null && b.harvesting != null && bool(b.harvesting, 'Harvesting'),
+    delivering: customer_id != null || b.delivering == null || bool(b.delivering, 'Deliveries'), note: text(b.note, 'Note', 200),
+  }
+  if (v.last_day < v.first_day) throw new HttpError(400, 'The last day cannot be before the first.')
+  if (addDays(v.first_day, LONGEST) < v.last_day) throw new HttpError(400, `A break can be up to ${LONGEST} days. For longer, pause the customer or end the standing order.`)
+  if (v.last_day < todayIso()) throw new HttpError(400, 'Those days have passed.')
+  if (!v.sowing && !v.harvesting && !v.delivering) throw new HttpError(400, 'Choose what is affected: sowing, harvesting or deliveries.')
+  return v
+}
+
+const choicesOf = (v) => {
+  if (v == null) return []
+  if (typeof v !== 'object' || Array.isArray(v) || Object.keys(v).length > 500) throw new HttpError(400, 'Invalid choices.')
+  return Object.entries(v).map(([k, c]) => {
+    if (!['keep', 'review', 'cancel'].includes(c)) throw new HttpError(400, 'Choose keep, review or cancel.')
+    return [id(k, 'order'), c]
+  })
+}
+
+/** Keep it (it is going), look at it later, or cancel it for good. Only for an order that really is inside a break. */
+async function choose(c, userId, choices) {
+  const breaks = choices.length ? await loadBreaks(c, userId) : []
+  for (const [orderId, choice] of choices) {
+    const { rows: [o] } = await c.query('select customer_id, delivery_date::text as day, status, break_choice from orders where id = $1 and user_id = $2 for update', [orderId, userId])
+    if (!o || !breakOn(breaks, 'delivering', o.day, o.customer_id)) continue
+    if (o.status === 'delivered') continue
+    if (choice === 'cancel') await c.query("update orders set status = 'cancelled', follows_rota = false, held_status = null, break_choice = 'drop' where id = $1 and user_id = $2", [orderId, userId])
+    else if (o.status === 'cancelled') {
+      // one set aside or cancelled here, now wanted after all
+      await c.query("update orders set status = 'confirmed', break_choice = $3, follows_rota = false where id = $1 and user_id = $2 and (held_status is not null or break_choice = 'drop')", [orderId, userId, choice])
+    } else await c.query('update orders set break_choice = $3 where id = $1 and user_id = $2', [orderId, userId, choice])
+  }
+}
+
+/** Everything a break touches, as things stand. */
+async function report(c, userId, b) {
+  const today = todayIso()
+  const from = b.first_day < today ? today : b.first_day
+  const only = b.customer_id
+  const { rows: orders } = b.delivering ? await c.query(
+    `select o.id, o.customer_id, cu.name as customer_name, o.delivery_date::text as date, o.status, o.held_status, o.break_choice, o.invoice_ref, o.source, o.follows_rota,
+            o.rota_date::text as rota_date, o.missed_at, o.shop_stock, t.total::float8 as total, t.amount_paid::float8 as paid, ${untouched('o')} as plain
+       from orders o join customers cu on cu.id = o.customer_id and cu.user_id = o.user_id join order_totals t on t.order_id = o.id and t.user_id = o.user_id
+      where o.user_id = $1 and o.delivery_date between $2::date and $3::date and ($4::bigint is null or o.customer_id = $4)
+        and (o.status <> 'cancelled' or o.held_status is not null or o.break_choice = 'drop')
+      order by o.delivery_date, cu.name`, [userId, b.first_day, b.last_day, only]) : { rows: [] }
+  const out = { dropped: [], decide: [], fixed: [] }
+  for (const o of orders) {
+    const one = { order_id: o.id, customer_name: o.customer_name, date: o.date, total: o.total }
+    if (o.held_status) out.dropped.push(one)
+    else if (o.status === 'delivered') out.fixed.push({ ...one, why: 'delivered' })
+    else if (o.invoice_ref || o.paid > 0) out.fixed.push({ ...one, why: o.paid > 0 ? 'paid' : 'invoiced' })
+    else out.decide.push({ ...one, choice: o.break_choice === 'drop' ? 'cancel' : o.break_choice ?? 'review',
+      why: o.shop_stock ? 'shop drop' : o.source !== 'rota' ? 'one-off' : o.date !== o.rota_date ? 'moved by you' : 'changed by you' })
+  }
+  let trays = []
+  if (b.harvesting) {
+    trays = (await onTheShelf(c, userId)).sowings.filter((s) => s.opens_on <= b.last_day && s.final_on >= b.first_day)
+      .map((s) => ({ planting_id: s.planting_id, crop_id: s.crop_id, crop_name: s.crop_name, trays: s.left, sown_on: s.sown_on, opens_on: s.opens_on, final_on: s.final_on }))
+      .sort((x, y) => x.opens_on.localeCompare(y.opens_on) || x.crop_name.localeCompare(y.crop_name))
+  }
+  // the first delivery after it, so it is plain which week things pick up
+  let next_delivery = null
+  if (b.delivering) {
+    const due = await dueDeliveries(c, addDays(b.last_day, 1), addDays(b.last_day, 35), only)
+    next_delivery = [...due.values()].map((d) => d.day).sort()[0] ?? null
+  }
+  return { ...out, trays, first_back: addDays(b.last_day, 1), next_delivery, from }
+}
+
+/** The forecast asks several things at once; one connection answers them in turn. */
+function inTurn(c) {
+  let last = Promise.resolve()
+  return { query: (...a) => (last = last.catch(() => {}).then(() => c.query(...a))) }
+}
+
+/** Save (or change) a break and say what that did. `before` is looked at first, to say what dropped out. */
+async function apply(c, userId, v, breakId, choices) {
+  await c.query("select pg_advisory_xact_lock(hashtext('automatic:' || $1))", [userId])
+  await keepRotaOrders(c, userId)                       // the next weeks exist as orders, so there is something real to show
+  if (breakId != null) {
+    const { rowCount } = await c.query('select 1 from breaks where id = $1 and user_id = $2 for update', [breakId, userId])
+    if (!rowCount) throw new HttpError(404, 'That break has been removed.')
+    await settlePast(c, userId, breakId)
+    await c.query('delete from breaks where id = $1 and user_id = $2', [breakId, userId])
+    await reconcileBreaks(c, userId)
+  }
+  if (v.customer_id != null) {
+    const { rowCount } = await c.query('select 1 from customers where id = $1 and user_id = $2', [v.customer_id, userId])
+    if (!rowCount) throw new HttpError(404, 'Customer not found.')
+  }
+  const clash = (await loadBreaks(c, userId)).find((x) => x.customer_id === v.customer_id && x.first_day <= v.last_day && x.last_day >= v.first_day)
+  if (clash) throw new HttpError(409, `That overlaps a break you already have (${clash.first_day} to ${clash.last_day}). Change that one instead.`)
+  const today = todayIso()
+  const from = v.first_day < today ? today : v.first_day
+  const horizon = addDays(v.last_day, 35)
+  const sowingBefore = (await forecast(inTurn(c), userId, today, horizon)).items
+  const dueBefore = v.delivering ? await dueDeliveries(c, from, v.last_day, v.customer_id) : new Map()
+  const { rows: [row] } = await c.query(
+    `insert into breaks (user_id, customer_id, first_day, last_day, sowing, harvesting, delivering, note) values ($1,$2,$3,$4,$5,$6,$7,$8) returning id`,
+    [userId, v.customer_id, v.first_day, v.last_day, v.sowing, v.harvesting, v.delivering, v.note])
+  if (breakId != null) await c.query('update breaks set id = $3 where id = $1 and user_id = $2', [row.id, userId, breakId])
+  await reconcileBreaks(c, userId)
+  await choose(c, userId, choices)
+  const saved = breakId ?? row.id
+
+  const out = await report(c, userId, { ...v, id: saved })
+  const { rows: made } = await c.query("select customer_id, rota_date::text as day from orders where user_id = $1 and source = 'rota' and rota_date between $2::date and $3::date", [userId, from, v.last_day])
+  const have = new Set(made.map((o) => `${o.customer_id}|${o.day}`))
+  const { rows: names } = await c.query('select id, name from customers where user_id = $1', [userId])
+  const nameOf = new Map(names.map((n) => [n.id, n.name]))
+  out.not_made = [...dueBefore.values()].filter((d) => !have.has(d.key)).map((d) => ({ customer_name: nameOf.get(d.customer_id), date: d.day }))
+    .sort((x, y) => x.date.localeCompare(y.date) || x.customer_name.localeCompare(y.customer_name))
+
+  const after = (await forecast(inTurn(c), userId, today, horizon)).items
+  const left = new Map()
+  for (const i of after) left.set(`${i.crop_id}|${i.sow_by}`, (left.get(`${i.crop_id}|${i.sow_by}`) ?? 0) + (i.trays_to_sow ?? 0))
+  out.sowing_dropped = sowingBefore.filter((i) => i.trays_to_sow > 0).map((i) => ({ crop_id: i.crop_id, crop_name: i.crop_name, sow_by: i.sow_by, trays: i.trays_to_sow - (left.get(`${i.crop_id}|${i.sow_by}`) ?? 0) }))
+    .filter((i) => i.trays > 0)
+  out.sowing_during = v.sowing ? after.filter((i) => i.trays_to_sow > 0 && i.sow_by >= v.first_day && i.sow_by <= v.last_day).map((i) => ({ crop_id: i.crop_id, crop_name: i.crop_name, sow_by: i.sow_by, trays: i.trays_to_sow })) : []
+  return { id: saved, ...out }
+}
+
+class Preview extends Error { constructor(out) { super('preview'); this.out = out } }
+const mutate = (req, breakId) => {
+  const b = body(req)
+  const v = parse(b), choices = choicesOf(b.choices)
+  return (preview) => req.db.tx(async (c) => {
+    const out = await apply(c, req.auth.userId, v, breakId, choices)
+    if (preview) throw new Preview(out)               // the transaction is rolled back: nothing was changed
+    return out
+  }).catch((e) => { if (e instanceof Preview) return e.out; throw e })
+}
+
+router.get('/breaks', upToDate, async (req, res) => {
+  const uid = req.auth.userId, today = todayIso()
+  const breaks = (await loadBreaks(req.db, uid)).filter((b) => b.last_day >= addDays(today, -30))
+  const items = []
+  for (const b of breaks) items.push({ ...b, ...(await report(req.db, uid, b)) })
+  res.json({ ok: true, today, items })
+})
+
+router.post('/breaks/preview', async (req, res) => {
+  const breakId = body(req).id == null ? null : id(body(req).id, 'break')
+  res.json({ ok: true, ...(await mutate(req, breakId)(true)) })
+})
+router.post('/breaks', async (req, res) => { res.status(201).json({ ok: true, ...(await mutate(req, null)(false)) }) })
+router.put('/breaks/:id', async (req, res) => { res.json({ ok: true, ...(await mutate(req, id(req.params.id, 'break'))(false)) }) })
+
+router.delete('/breaks/:id', async (req, res) => {
+  const bid = id(req.params.id, 'break'), uid = req.auth.userId
+  const restored = await req.db.tx(async (c) => {
+    await c.query("select pg_advisory_xact_lock(hashtext('automatic:' || $1))", [uid])
+    const { rowCount } = await c.query('select 1 from breaks where id = $1 and user_id = $2 for update', [bid, uid])
+    if (!rowCount) throw new HttpError(404, 'That break has been removed.')
+    await settlePast(c, uid, bid)
+    const held = async () => (await c.query('select count(*)::int as n from orders where user_id = $1 and held_status is not null', [uid])).rows[0].n
+    const before = await held()
+    await c.query('delete from breaks where id = $1 and user_id = $2', [bid, uid])
+    await reconcileBreaks(c, uid)
+    const n = before - await held()
+    await keepRotaOrders(c, uid)
+    return n
+  })
+  res.json({ ok: true, restored })
+})
+
+// What you decide about orders inside a break: { choices: { <order id>: 'keep' | 'review' | 'cancel' } }
+router.post('/breaks/choices', async (req, res) => {
+  const choices = choicesOf(body(req).choices)
+  await req.db.tx((c) => choose(c, req.auth.userId, choices))
+  res.json({ ok: true })
+})
