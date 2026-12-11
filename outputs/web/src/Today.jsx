@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { HOW, deliver, harvest, orderWords, pay, resetSow, useOwed, useShelf, useSowPlan } from './actions.jsx'
 import { cutParts, forOrders, plannedTray } from './planned.js'
@@ -13,12 +13,13 @@ import Handover from './Handover.jsx'
 import { BreakBanner, HeldTrays } from './Breaks.jsx'
 import { PickPaid } from './Paid.jsx'
 import { TrayPanel } from './Trays.jsx'
+import PastDay from './PastDay.jsx'
 import { keys, useResource } from './data.jsx'
 import { Btn, Head, More, Stepper, Tag, Tick, Wait, tryTo } from './kit.jsx'
 import { NONE, addDays, daysBetween, fmt, fmtDay, fmtLong, grams, isoToday, midDay, money, money0, num, numOrNull, plural, sum, gone, toLeave } from './lib.js'
 import './Today.css'
 
-// Everything there is to do, in one look: sow, harvest, deliver, get paid. One tap does it, Undo puts it back. Tap another day to see what is coming.
+// Everything there is to do, in one look: sow, harvest, deliver, get paid. One tap does it, Undo puts it back. Tap another day to see what is coming, or go back over the last 7 days.
 export default function Today() {
   const today = isoToday()
   const [day, setDay] = useState(today)
@@ -36,6 +37,11 @@ export default function Today() {
   const sales = useResource(keys.salesCustomers).data?.rows ?? NONE
   const orders = ordersR.data?.orders ?? NONE
   const now = day === today
+  const past = day < today
+  const [back, setBack] = useState(false)                          // the strip is showing the last 7 days
+  const toToday = () => { setBack(false); setDay(today) }
+  const strip = useRef(null)                                       // on a phone the strip scrolls: start at the end nearest today
+  useEffect(() => { if (strip.current) strip.current.scrollLeft = back ? strip.current.scrollWidth : 0 }, [back])
 
   const on = (d) => ({
     sow: plan.rows.filter((r) => r.day === d),
@@ -82,26 +88,32 @@ export default function Today() {
 
   return (
     <>
-      <Head title={now ? fmtLong(today) : fmtLong(day)} sub={now ? null : <button type="button" className="textlink" onClick={() => setDay(today)}>Back to today</button>}>
+      <Head title={fmtLong(day)} sub={now || past ? null : <button type="button" className="textlink" onClick={toToday}>Back to today</button>}>
         <Link className="fact" to="/trays"><Icon name="trays" /><b>{num(sum(shelf.rows, (r) => r.trays_remaining))}</b>growing</Link>
         <Link className="fact" to="/money"><Icon name="chart" /><b>{money0(sum(week, (r) => r.revenue))}</b>this week</Link>
         <Link className="fact" to="/money/owed"><Icon name="paid" /><b>{money0(sum(owed, (r) => r.owed))}</b>owed</Link>
       </Head>
 
-      <div className="strip" role="group" aria-label="Choose a day">
+      <div ref={strip} className={`strip${back ? ' past' : ''}`} role="group" aria-label={back ? 'Choose a past day' : 'Choose a day'}>
+        {back ? null : <button type="button" className="turn" onClick={() => { setBack(true); setDay(addDays(today, -1)) }}><Icon name="history" />Past 7 days</button>}
         {[0, 1, 2, 3, 4, 5, 6].map((n) => {
-          const d = addDays(today, n), x = { ...on(d), deliver: on(d).deliver.filter((o) => o.status !== 'cancelled' && (n > 0 || !gone(o))) }
-          const c = [['sow', sum(x.sow, (r) => r.trays), 'trays to sow'], ['harvest', sum(x.harvest, cutSet ? forOrders : (r) => r.suggested), cutSet ? 'trays to cut for orders' : 'trays to harvest'], ['deliver', x.deliver.length, 'deliveries']]
+          const d = addDays(today, back ? n - 7 : n)
+          const x = back ? null : { ...on(d), deliver: on(d).deliver.filter((o) => o.status !== 'cancelled' && (n > 0 || !gone(o))) }
+          const c = back ? [] : [['sow', sum(x.sow, (r) => r.trays), 'trays to sow'], ['harvest', sum(x.harvest, cutSet ? forOrders : (r) => r.suggested), cutSet ? 'trays to cut for orders' : 'trays to harvest'], ['deliver', x.deliver.length, 'deliveries']]
           return (
-            <button key={d} type="button" className={d === day ? 'on' : ''} aria-pressed={d === day} onClick={() => setDay(d)} title={c.filter((i) => i[1]).map((i) => `${i[1]} ${i[2]}`).join(', ') || 'Nothing planned'}>
-              <span>{n === 0 ? 'Today' : fmt(d, { weekday: 'short' })}</span><b>{fmt(d, { day: 'numeric' })}</b>
+            <button key={d} type="button" className={d === day ? 'on' : ''} aria-pressed={d === day} onClick={() => setDay(d)} title={back ? `${fmtLong(d)}, in the past` : c.filter((i) => i[1]).map((i) => `${i[1]} ${i[2]}`).join(', ') || 'Nothing planned'}>
+              <span>{d === today ? 'Today' : fmt(d, { weekday: 'short' })}</span><b>{fmt(d, { day: 'numeric' })}</b>
               <i>{c.map(([k, v]) => v > 0 && <em key={k} className={`tone-${k}`}><Icon name={k} />{v}</em>)}</i>
             </button>
           )
         })}
+        {back && <button type="button" className="turn" onClick={toToday}><Icon name="today" />Today</button>}
       </div>
 
-      {(soak.length > 0 || uncover.length > 0 || (now && (noPrice.length > 0 || estimates.length > 0 || plan.missing?.rota_anchor))) && (
+      {past && <p className="past-note"><Icon name="history" /><span><b>This is the past: {daysBetween(day, today) === 1 ? 'yesterday' : `${daysBetween(day, today)} days ago`}.</b> What was recorded that day.</span><button type="button" className="textlink" onClick={toToday}>Back to today</button></p>}
+      {past && <PastDay day={day} onOpen={setOpen} />}
+
+      {!past && (soak.length > 0 || uncover.length > 0 || (now && (noPrice.length > 0 || estimates.length > 0 || plan.missing?.rota_anchor))) && (
         <ul className="hints">
           {soak.length > 0 && <li><Icon name="drop" /><span><b>Soak {now ? 'tonight' : 'this evening'}</b> {soak.map((r) => `${shortName(r.crop_name)}${r.seed_g ? ` ${grams(r.seed_g)}` : ''}`).join(', ')}</span></li>}
           {uncover.length > 0 && <li><Icon name="today" /><span><b>Into the light</b> {uncover.map((g) => `${shortName(g.crop_name)} × ${g.trays_remaining}`).join(', ')}</span></li>}
@@ -110,10 +122,10 @@ export default function Today() {
         </ul>
       )}
 
-      <BreakBanner from={day} to={now ? addDays(day, 13) : day} />
+      {!past && <BreakBanner from={day} to={now ? addDays(day, 13) : day} />}
       {now && <HeldTrays onOpen={(p) => { const t = shelf.rows.find((r) => r.ids.includes(p.id)); if (t) setOpen({ tray: t }) }} />}
-      {loading && <Wait res={loading} />}
-      {!loading && (
+      {!past && loading && <Wait res={loading} />}
+      {!past && !loading && (
         <div className="lanes">
           <Lane tone="sow" icon="sow" title="Sow" n={plural(sum(D.sow, (r) => r.trays), 'tray')} count={D.sow.length} none={now ? 'Nothing to sow' : 'No sowing'}
             all={now && D.sow.length > 1 && <Btn className="small" kind="tone" icon="check" onClick={async () => { if (await sowRows(D.sow.map((r) => [r, typed[keyOf(r)]]))) setTyped({}) }}>All sown</Btn>}
