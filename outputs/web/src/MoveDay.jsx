@@ -49,7 +49,6 @@ function Once({ kind, day, onClose }) {
       const early = (cut?.days.find((d) => d.date === day)?.deliveries ?? []).filter((d) => d < to)
       if (early.length) note = `. ${fmtDay(early[0])}’s orders go out before that, so move those too or harvest earlier`
     }
-    if (kind === 'deliver' && cut?.cutting_days.length && !cut.days.some((d) => d.date >= today && d.date <= to)) note = '. There is no harvest day before then, so move a harvest too'
     const ok = kind === 'deliver' ? await moveOrders(picked, to, note) : await moveWork(kind, froms, to, moves, note)
     if (ok) onClose()
   }

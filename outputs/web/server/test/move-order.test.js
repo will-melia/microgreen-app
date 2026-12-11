@@ -1,7 +1,7 @@
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { call, mkCatalogueCrop, mkUser, setup, teardown } from './helpers.js'
-import { addDays, todayIso } from '../dates.js'
+import { addDays, isoDow, todayIso } from '../dates.js'
 
 // Moving one delivery, from any day, to today or later: the harvest goes with it.
 const today = todayIso()
@@ -130,4 +130,54 @@ test('what cannot be moved', async () => {
   assert.equal((await stranger.move(id, 3)).status, 404)
   ok(await call(f.u, 'PATCH', `/api/orders/${id}`, { status: 'cancelled' }))
   assert.equal((await f.move(id, 3)).status, 409)
+})
+
+/** The same farm harvesting on two weekdays: today, the last of its run, and four days on. */
+async function twoDays(name, first) {
+  const f = await farm(name)
+  ok(await call(f.u, 'PUT', '/api/settings', { harvest_days: [isoDow(day(first)), isoDow(day(first + 4))] }))
+  const plan = async () => Object.fromEntries(ok(await call(f.u, 'GET', '/api/harvest-plan')).days
+    .map((d) => [d.date, d.items.map((i) => ({ orders: i.suggested - i.spare, spare: i.spare, short: i.short, kept: i.kept }))[0]]))
+  return { ...f, plan }
+}
+
+test('the harvest goes with a moved delivery: onto a day you do not usually harvest, and the trays it needs are kept for it', async () => {
+  const f = await twoDays('mo-follow', 0)
+  const id = await f.order(0, 3)
+  await f.sow(-10, 5)                                                              // all on their last day today
+  assert.deepEqual((await f.plan())[today], { orders: 3, spare: 2, short: 0, kept: 0 })
+
+  ok(await f.move(id, 4))
+  let p = await f.plan()
+  assert.deepEqual(p[today], { orders: 0, spare: 2, short: 0, kept: 3 })
+  assert.deepEqual(p[day(4)], { orders: 3, spare: 0, short: 0, kept: 0 })
+
+  ok(await f.move(id, 2))                                                          // not a harvest day, until a delivery is moved to it
+  p = await f.plan()
+  assert.deepEqual(p[today], { orders: 0, spare: 2, short: 0, kept: 3 })
+  assert.equal(p[day(2)].orders, 3)
+  assert.equal(p[day(4)]?.orders ?? 0, 0)
+})
+
+test('trays today’s own orders take are not also counted as kept', async () => {
+  const f = await twoDays('mo-own', 0), other = await f.customer('Inn')
+  await f.order(0, 4, other)
+  const id = await f.order(0, 1)
+  await f.sow(-10, 5)
+  ok(await f.move(id, 4))
+  assert.deepEqual((await f.plan())[today], { orders: 4, spare: 0, short: 0, kept: 1 })
+  ok(await f.move(id, 0))
+  await f.order(0, 1, other)
+  ok(await f.move(id, 4))
+  assert.deepEqual((await f.plan())[today], { orders: 5, spare: 0, short: 0, kept: 0 })
+})
+
+test('trays kept for a moved delivery are not written down as cut once their day has passed', async () => {
+  const f = await twoDays('mo-kept-past', -2)
+  const id = await f.order(-2, 3)
+  ok(await call(f.u, 'PATCH', `/api/orders/${id}`, { delivery_date: day(2) }))
+  await f.sow(-12, 5)
+  assert.deepEqual(await f.harvests(), [[day(-2), 2]])                              // only the two nobody needs
+  assert.equal(await f.onShelf(), 3)
+  assert.deepEqual((await f.plan())[day(2)], { orders: 3, spare: 0, short: 0, kept: 0 })
 })

@@ -55,8 +55,12 @@ export default function Today() {
   // ready trays that can wait. Plus what there is not enough of. Nothing at all on a day you do not harvest on.
   const cutDay = cutDays.find((x) => x.date === day), nextCut = cutDays.find((x) => x.date > day && x.items.some((i) => forOrders(i) > 0))
   const items = cutDay?.items ?? NONE
-  const wanted = cutSet ? D.harvest.filter((i) => forOrders(i) > 0 || i.needed === null) : D.harvest
-  const lastDay = D.harvest.filter((i) => !wanted.includes(i))
+  // each row's number is what the orders take, so it follows the deliveries. Trays only there for their last day are listed apart
+  const wanted = !cutSet ? D.harvest : D.harvest.filter((i) => forOrders(i) > 0 || i.needed === null)
+    .map((i) => (i.needed === null ? i : { ...i, suggested: forOrders(i), spare: 0, parts: cutParts(i).map((p) => ({ ...p, trays: p.ordered })) }))
+  const lastDay = !cutSet ? NONE : D.harvest.filter((i) => i.needed !== null && i.spare > 0)
+    .map((i) => ({ ...i, suggested: i.spare, deliveries: NONE, needed: 0, short: 0, harvested: 0, parts: cutParts(i).map((p) => ({ ...p, trays: p.trays - p.ordered })) }))
+  const kept = items.filter((i) => i.kept > 0)
   const spare = items.filter((i) => !i.suggested && i.available > 0), noneLeft = cutSet ? items.filter((i) => !i.available && i.short > 0) : NONE
   const noCut = !cutSet ? 'Nothing is ready' : !cutDay ? (nextCut ? `No harvest day. Next for orders ${midDay(nextCut.date)}` : 'No harvest day') : items.some((i) => i.harvested > 0) && !items.some((i) => i.short > 0) ? 'Orders are cut' : now ? 'No orders need cutting today' : `No orders to cut ${midDay(day)}`
   const free = freeStock(cutDays, shelf.rows, day)
@@ -80,7 +84,6 @@ export default function Today() {
   const moved = (kind) => moves.some((m) => m.kind === kind && (m.from === day || m.to === day))
   const canMove = {
     sow: usualDays('sow', day, moves, { rows: plan.rows }).length > 0,
-    harvest: usualDays('harvest', day, moves, { cutting: cutR.data?.cutting_days }).length > 0,
     deliver: toDeliver(orders, day).length > 0,
   }
   const moveBtn = (kind) => canMove[kind] && <button type="button" className="lane-add" onClick={() => setMove(kind)}><Icon name="calendar" />Change day</button>
@@ -138,10 +141,11 @@ export default function Today() {
           </Lane>
 
           <Lane tone="harvest" icon="harvest" title="Harvest" n={cutSet ? `${num(sum(wanted, forOrders))} for orders` : plural(sum(wanted, (i) => i.suggested), 'tray')} count={wanted.length} none={noCut}
-            note={moved('harvest') && <Moved kind="harvest" day={day} />} extra={moveBtn('harvest')}
-            more={(lastDay.length > 0 || spare.length > 0 || noneLeft.length > 0 || inTrial.length > 0 || free.total > 0) && <>
+            note={moved('harvest') && <Moved kind="harvest" day={day} />}
+            more={(kept.length > 0 || lastDay.length > 0 || spare.length > 0 || noneLeft.length > 0 || inTrial.length > 0 || free.total > 0) && <>
               {inTrial.length > 0 && <p className="lane-moved">Trial trays: weigh each way under <Link to="/crops/trials">Trials</Link> ({inTrial.map((t) => t.title).join('; ')})</p>}
               {noneLeft.length > 0 && <p className="lane-short"><Icon name="alert" /><span><b>None ready</b> {noneLeft.map((i) => `${shortName(i.crop_name)} (${plural(i.short, 'tray')} needed)`).join(', ')}</span></p>}
+              {kept.length > 0 && <p className="lane-moved">Kept for moved deliveries: {kept.map((i) => `${plural(i.kept, 'tray')} of ${shortName(i.crop_name)}`).join(', ')}</p>}
               {cutSet && free.total > 0 && <p className="muted lane-stock"><b>{plural(free.total, 'other ready tray')}</b>{free.words && `: ${free.words}`}. {free.held ? `${free.held} of them are held for later orders.` : 'None are held for later orders.'}</p>}
               {lastDay.length > 0 && <><p className="lane-moved"><b>Last cutting day, not ordered ({sum(lastDay, (i) => i.suggested)})</b></p><ul className="rows">{lastDay.map(cutRow)}</ul></>}
               {spare.length > 0 && <More label={`Ready, can wait (${sum(spare, (i) => i.available)})`}><ul className="rows">{spare.map(cutRow)}</ul></More>}

@@ -7,7 +7,7 @@ import { HttpError } from './auth/validate.js'
 import { body, date, id as idOf, oneOf } from './input.js'
 import { upToDate } from './automatic.js'
 import { cropFacts, cropNeeds, traysFor } from './needs.js'
-import { addDays, cutFor, cutWindow, cuttingDays, cutsAhead, todayIso } from './harvestplan.js'
+import { addDays, cutDayOf, cutWindow, cuttingDays, cutsAhead, movedCutDay, todayIso } from './harvestplan.js'
 import { loadSettings } from './settings.js'
 import { loadMoves } from './days.js'
 import { inBreak } from './breaks.js'
@@ -43,8 +43,7 @@ const loose = (h) => (h.yield_g == null ? h.trays : h.trays - (h.weighed_trays ?
  */
 async function harvestOfMove(c, uid, oid, o, to) {
   const settings = await loadSettings(c, uid), cut = cuttingDays(settings), ahead = cutsAhead(settings), moves = await loadMoves(c, uid, 'harvest')
-  const dayFor = (delivery) => cutFor(delivery, cut, ahead, moves)
-  const cutOn = dayFor(o.day), harvestOn = dayFor(to)
+  const cutOn = cutDayOf({ date: o.day, was: o.moved_from }, cut, ahead, moves), harvestOn = movedCutDay(to, cut, ahead, moves, todayIso())
   const out = { cut_on: cutOn, harvest_on: harvestOn, cut: [] }
   if (cutOn > todayIso() || harvestOn <= cutOn) return out
 
@@ -62,7 +61,7 @@ async function harvestOfMove(c, uid, oid, o, to) {
   // everything that harvest was for, to see which trays were needed for this order alone
   const all = new Map()
   for (const n of (await cropNeeds(c, uid, cutOn, addDays(cutOn, 21), crops)).needs) {
-    if (dayFor(n.date) === cutOn) all.set(n.crop_id, (all.get(n.crop_id) ?? 0) + n.grams)
+    if (cutDayOf(n, cut, ahead, moves) === cutOn) all.set(n.crop_id, (all.get(n.crop_id) ?? 0) + n.grams)
   }
   const counted = o.status !== 'cancelled'
   for (const [cropId, grams] of mine) {
