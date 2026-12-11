@@ -1,13 +1,14 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { HOW, deliver, items, orderWords, pay, useDeliveryDays, useSoldProducts } from './actions.jsx'
+import { HOW, deliver, items, orderWords, pay, useSoldProducts } from './actions.jsx'
 import Icon from './art/icons.jsx'
 import { ProductArt, shortName } from './art/art.jsx'
 import { CHANGES, invalidate, keys, load, useResource, write } from './data.jsx'
-import { Btn, DayPick, Empty, Err, Field, Head, More, Seg, Sheet, Stepper, Switch, Tag, Tiles, Wait, ask, toast, tryTo, useSave, useSome } from './kit.jsx'
+import { Btn, Empty, Err, Field, Head, More, Seg, Sheet, Stepper, Switch, Tag, Tiles, Wait, ask, toast, tryTo, useSave, useSome } from './kit.jsx'
 import { NONE, addDays, fmt, fmtDay, fmtShort, isoDow, isoToday, mondayOf, money, moneySign, num, plural, sum, priceText, gone, toLeave } from './lib.js'
 import { Tabs, useAdd } from './nav.jsx'
 import MoveDay, { toDeliver } from './MoveDay.jsx'
+import MoveOrder, { canMove } from './MoveOrder.jsx'
 import OneOffs, { oneOffGap, oneOffLines, oneOffTotal } from './OneOff.jsx'
 import OrderForm, { priceOf } from './OrderForm.jsx'
 import Handover from './Handover.jsx'
@@ -165,14 +166,13 @@ function OrderCard({ o, onOpen }) {
 export function OrderPanel({ id, onClose }) {
   const o = (useResource(keys.orders).data?.orders ?? NONE).find((x) => x.id === id)
   if (!o) return null
-  return <OneOrder key={`${o.id}${o.status}${o.lines.map((l) => `${l.id}:${l.qty_ordered}:${l.qty_delivered}:${l.qty_returned}`).join()}`} o={o} onClose={onClose} />
+  return <OneOrder key={`${o.id}${o.status}${o.delivery_date}${o.lines.map((l) => `${l.id}:${l.qty_ordered}:${l.qty_delivered}:${l.qty_returned}`).join()}`} o={o} onClose={onClose} />
 }
 
 function OneOrder({ o, onClose }) {
   const artOf = useArt()
   const products = useResource(keys.products).data?.items ?? NONE
   const customer = (useResource(keys.customers).data?.items ?? NONE).find((c) => c.id === o.customer_id)
-  const days = useDeliveryDays(4)
   const today = isoToday()
   const done = o.status === 'delivered', off = o.status === 'cancelled'
   const drop = o.shop_stock && !off, bill = o.shop_bill_for != null                // sale or return: what was left, and the bill for what sold
@@ -190,6 +190,7 @@ function OneOrder({ o, onClose }) {
   const [keepPrice, setKeepPrice] = useState(true)
   const [adding, setAdding] = useState(false)
   const [handing, setHanding] = useState(false)                                  // recording a short or missed delivery
+  const [moving, setMoving] = useState(false)                                    // to another day, its harvest too
   const canHand = items(o).length > 0 && !bill && !counted && ((drop ? gone(o) || o.delivery_date <= today : done || (o.status === 'confirmed' && o.delivery_date <= today)))
   const [run, busy, err] = useSave()
   const line = (lid, patch) => setF({ ...f, lines: f.lines.map((l) => (l.id === lid ? { ...l, ...patch } : l)) })
@@ -251,15 +252,15 @@ function OneOrder({ o, onClose }) {
         <button type="button" className="textlink" onClick={() => tryTo(() => write('/api/breaks/choices', { body: { choices: { [o.id]: 'keep' } } }, CHANGES.breaks), 'Kept: it is going')}>Keep it, it is going</button></p>}
       {o.held_status && <p className="say"><Icon name="calendar" /><span>Set aside for time off. It comes back by itself if the break is removed or shortened.</span></p>}
       {o.missed_at && <p className="say bad"><Icon name="alert" /><span><b>Missed: nothing was delivered.</b>{o.missed_note ? ` ${o.missed_note}` : ''} Nothing is owed. Put it back on if it is going after all.</span></p>}
-      {canHand && !dirty && <div className="hand-row"><Btn icon="edit" onClick={() => setHanding(true)}>{gone(o) ? (drop ? 'Change what was left' : 'Change what was delivered') : 'Short or missed delivery'}</Btn>{done && items(o).some((l) => l.qty_delivered != null && l.qty_delivered !== l.qty_ordered) && <small className="muted">Ordered {sum(items(o), (l) => l.qty_ordered)}, delivered {sum(items(o), (l) => l.qty_delivered ?? l.qty_ordered)}</small>}</div>}
+      {(canHand || canMove(o)) && !dirty && <div className="hand-row">{canMove(o) && <Btn icon="calendar" onClick={() => setMoving(true)}>Move to another day</Btn>}{canHand && <Btn icon="edit" onClick={() => setHanding(true)}>{gone(o) ? (drop ? 'Change what was left' : 'Change what was delivered') : 'Short or missed delivery'}</Btn>}{done && items(o).some((l) => l.qty_delivered != null && l.qty_delivered !== l.qty_ordered) && <small className="muted">Ordered {sum(items(o), (l) => l.qty_ordered)}, delivered {sum(items(o), (l) => l.qty_delivered ?? l.qty_ordered)}</small>}</div>}
       {handing && <Handover o={o} onClose={() => setHanding(false)} />}
+      {moving && <MoveOrder o={o} onClose={() => setMoving(false)} />}
       {visit && customer && <ShopVisit c={customer} dropId={o.id} onClose={() => setVisit(false)} />}
       {bill && <p className="say"><Icon name="box" />The bill for stock that sold at the shop. To change how many sold, correct the shop visit.</p>}
       {counted && <p className="say"><Icon name="box" /><span>{o.lines.filter((l) => l.unit !== 'receipt').map((l) => `${shortName(l.name)}: ${l.qty_delivered ?? l.qty_ordered} left, ${l.shop_sold == null ? 'not counted' : `${l.shop_sold} sold, ${(l.qty_delivered ?? l.qty_ordered) - l.shop_sold} collected`}`).join('. ')}.</span></p>}
       {o.is_estimate && !off && <p className="say warn"><Icon name="note" /><span>Estimate: confirm the quantities before packing or invoicing.</span>{done && missingPrice && <button type="button" className="textlink" onClick={confirm}>They are right</button>}</p>}
       {o.date_verified === false && <p className="say"><Icon name="calendar" /><span>Only the accounting date is known ({fmtDay(o.booked_on ?? o.delivery_date)}). Change the delivery day below if it went out on another.</span><button type="button" className="textlink" onClick={() => tryTo(() => write(`/api/orders/${o.id}`, { method: 'PATCH', body: { date_verified: true } }, CHANGES.orders), 'Delivery day confirmed')}>It is right</button></p>}
       {o.booked_on && o.booked_on !== o.delivery_date && <p className="muted">Delivered {fmtDay(o.delivery_date)}, booked in the accounts {fmtDay(o.booked_on)}.</p>}
-      {!off && !done && !(drop && o.shop_left) && <DayPick value={f.day} days={days} onChange={(d) => setF({ ...f, day: d })} />}
       <ul className="rows oline-list">
         {f.lines.map((l) => (
           <li key={l.id} className={Number(l.qty) === 0 ? 'gone' : ''}>

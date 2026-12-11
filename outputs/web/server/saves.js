@@ -7,6 +7,7 @@ import { leaveDrop } from './shops.js'
 import { closeUnusedBag, cropExists, discardTrays, harvestOf, harvestTrays, lockSowings, lossOf, lostOnOf, refreshStats, sowOne, sowingOf, sownOnOf, traysAccountedFor } from './grow.js'
 import { keyOf, once } from './once.js'
 import { todayIso } from './dates.js'
+import { undoMove } from './moveorder.js'
 
 // The one-press saves: everything on the screen goes in one go or none of it does, so there is never half a batch to untangle.
 // Each takes the key the page made for it (once.js): sending it again answers "already saved", and POST /undo reverses exactly what it did.
@@ -175,6 +176,7 @@ export async function undeliver(c, uid, orderId) {
 const UNDO = {
   sow: undoSow,
   trays: undoTrays,
+  move: undoMove,
   deliver: async (c, uid, { delivered }) => { for (const oid of delivered) await undeliver(c, uid, oid) },
 }
 

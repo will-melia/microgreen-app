@@ -4,6 +4,7 @@ import Icon from './art/icons.jsx'
 import { CropArt, shortName } from './art/art.jsx'
 import { OrderArt } from './Today.jsx'
 import { reasonName } from './Trays.jsx'
+import { canMove } from './MoveOrder.jsx'
 import { keys, useResource } from './data.jsx'
 import { Tag, Wait } from './kit.jsx'
 import { NONE, gone, grams, groupBy, money, plural, sum } from './lib.js'
@@ -11,10 +12,10 @@ import { NONE, gone, grams, groupBy, money, plural, sum } from './lib.js'
 const history = <Link className="lane-add" to="/trays/history"><Icon name="history" />Correct in History</Link>
 
 /**
- * A day that has gone: what was written down on it, not what was planned. All grey, nothing to tick. An order can still be opened to put it right,
- * and sowings and harvests are corrected under History.
+ * A day that has gone: what was written down on it, not what was planned. All grey, nothing to tick. An order can still be opened to put it right
+ * or moved to today or later, and sowings and harvests are corrected under History.
  */
-export default function PastDay({ day, onOpen }) {
+export default function PastDay({ day, onOpen, onMove }) {
   const plantingsR = useResource(keys.plantings), harvestsR = useResource(keys.harvests), discardsR = useResource(keys.discards), ordersR = useResource(keys.orders)
   const loading = [plantingsR, harvestsR, discardsR, ordersR].find((r) => r.loading || r.error)
   if (loading) return <Wait res={loading} />
@@ -34,13 +35,14 @@ export default function PastDay({ day, onOpen }) {
 
       <Done tone="deliver" icon="deliver" title="Delivered" n={plural(delivered.length, 'order')} count={orders.length} none="No deliveries">
         {orders.map((o) => (
-          <li key={o.id}>
+          <li key={o.id} className="drop">
             <button type="button" className="rowhit" onClick={() => onOpen({ order: o.id })}>
               <OrderArt o={o} />
               <span className="grow"><b>{o.customer_name}</b><small>{o.shop_stock ? 'Shop drop · ' : ''}{orderWords(o)}</small></span>
               <span className="mono">{o.shop_stock ? '' : money(o.total)}</span>
             </button>
             {o.missed_at ? <Tag icon="alert">Missed</Tag> : !gone(o) && <Tag>Not marked delivered</Tag>}
+            {canMove(o) && <div className="sow-links"><button type="button" aria-label={`Move ${o.customer_name} to today or later`} onClick={() => onMove(o.id)}><Icon name="calendar" />Move</button></div>}
           </li>
         ))}
       </Done>

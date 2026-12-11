@@ -14,6 +14,7 @@ import { BreakBanner, HeldTrays } from './Breaks.jsx'
 import { PickPaid } from './Paid.jsx'
 import { TrayPanel } from './Trays.jsx'
 import PastDay from './PastDay.jsx'
+import MoveOrder, { canMove as movable } from './MoveOrder.jsx'
 import { keys, useResource } from './data.jsx'
 import { Btn, Head, More, Stepper, Tag, Tick, Wait, tryTo } from './kit.jsx'
 import { NONE, addDays, daysBetween, fmt, fmtDay, fmtLong, grams, isoToday, midDay, money, money0, num, numOrNull, plural, sum, gone, toLeave } from './lib.js'
@@ -26,6 +27,7 @@ export default function Today() {
   const [open, setOpen] = useState(null)                           // { order }, { tray } or { owed }
   const [hand, setHand] = useState(null)                           // the order being recorded as short or missed
   const [move, setMove] = useState(null)                           // 'sow', 'harvest' or 'deliver': change the day of the one shown
+  const [moving, setMoving] = useState(null)                       // the one order being moved to another day
   const [typed, setTyped] = useState({})                           // what has been changed on each row to sow
   const moves = useDayMoves()
   const trials = useResource(keys.trials).data?.items ?? NONE
@@ -111,7 +113,7 @@ export default function Today() {
       </div>
 
       {past && <p className="past-note"><Icon name="history" /><span><b>This is the past: {daysBetween(day, today) === 1 ? 'yesterday' : `${daysBetween(day, today)} days ago`}.</b> What was recorded that day.</span><button type="button" className="textlink" onClick={toToday}>Back to today</button></p>}
-      {past && <PastDay day={day} onOpen={setOpen} />}
+      {past && <PastDay day={day} onOpen={setOpen} onMove={setMoving} />}
 
       {!past && (soak.length > 0 || uncover.length > 0 || (now && (noPrice.length > 0 || estimates.length > 0 || plan.missing?.rota_anchor))) && (
         <ul className="hints">
@@ -154,11 +156,14 @@ export default function Today() {
               <li key={o.id} className={`drop${gone(o) || o.missed_at ? ' done' : ''}`}>
                 <button type="button" className="rowhit" onClick={() => setOpen({ order: o.id })}>
                   <OrderArt o={o} />
-                  <span className="grow"><b>{o.customer_name}</b><small>{o.is_estimate ? 'Estimate · ' : ''}{o.shop_stock ? 'Shop drop · ' : ''}{o.delivery_date < today && !gone(o) ? `From ${fmtDay(o.delivery_date)} · ` : o.moved_from ? `Moved from ${midDay(o.moved_from)} · ` : ''}{orderWords(o)}</small></span>
+                  <span className="grow"><b>{o.customer_name}</b><small>{o.is_estimate ? 'Estimate · ' : ''}{o.greens_cut && !gone(o) ? 'Greens cut already · ' : ''}{o.shop_stock ? 'Shop drop · ' : ''}{o.delivery_date < today && !gone(o) ? `From ${fmtDay(o.delivery_date)} · ` : o.moved_from ? `Moved from ${midDay(o.moved_from)} · ` : ''}{orderWords(o)}</small></span>
                   <span className="mono">{o.shop_stock ? '' : money(o.total)}</span>
                 </button>
                 {now && o.missed_at ? <Tag tone="bad" icon="alert">Missed</Tag> : now && (gone(o) ? <span className="tick tone-deliver on" title="Delivered"><Icon name="check" label="Delivered" /></span> : <Tick tone="deliver" label={`${o.customer_name}: delivered`} disabled={o.status === 'draft' && !o.shop_stock} onDo={() => deliver([o])} />)}
-                {now && (o.status === 'confirmed' || toLeave(o)) && <div className="sow-links"><button type="button" onClick={() => setHand(o.id)}><Icon name="edit" />Short or missed</button></div>}
+                {movable(o) && <div className="sow-links">
+                  {now && (o.status === 'confirmed' || toLeave(o)) && <button type="button" onClick={() => setHand(o.id)}><Icon name="edit" />Short or missed</button>}
+                  <button type="button" aria-label={`Move ${o.customer_name} to another day`} onClick={() => setMoving(o.id)}><Icon name="calendar" />Move</button>
+                </div>}
               </li>
             ))}
           </Lane>
@@ -180,6 +185,7 @@ export default function Today() {
         </div>
       )}
       {move && <MoveDay kind={move} day={day} onClose={() => setMove(null)} />}
+      {orders.filter((o) => o.id === moving).map((o) => <MoveOrder key={o.id} o={o} onClose={() => setMoving(null)} />)}
       {open?.order && <OrderPanel id={open.order} onClose={() => setOpen(null)} />}
       {orders.filter((o) => o.id === hand).map((o) => <Handover key={o.id} o={o} onClose={() => setHand(null)} />)}
       {open?.owed && <PickPaid o={open.owed} onClose={() => setOpen(null)} />}
