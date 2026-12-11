@@ -86,12 +86,14 @@ export function StackedBars({ periods, series, format, ariaLabel }) {
     for (const s of series) { const v = p.values[s.id] ?? 0; if (v > 0) up += v; else down += v }
     return { up, down }
   })
-  const top = niceMax(Math.max(0, ...sums.map((s) => s.up)))
-  const bottom = Math.min(0, ...sums.map((s) => s.down)) < 0 ? -niceMax(-Math.min(...sums.map((s) => s.down))) : 0
+  // lines at round numbers, one of them zero
+  const hi = Math.max(0, ...sums.map((s) => s.up)), lo = Math.min(0, ...sums.map((s) => s.down))
+  const step = niceMax((hi - lo) / 4)
+  const top = Math.max(step, Math.ceil(hi / step) * step), bottom = 0 - Math.ceil(-lo / step) * step
   const y = (v) => m.t + ih * (1 - (v - bottom) / (top - bottom))
   const slot = iw / Math.max(1, periods.length)
   const bw = Math.min(46, slot * 0.7)
-  const ticks = [...new Set([bottom, 0, ...[1, 2, 3, 4].map((i) => bottom + ((top - bottom) * i) / 4)])]
+  const ticks = Array.from({ length: Math.round((top - bottom) / step) + 1 }, (_, i) => bottom + i * step)
   const every = Math.ceil(periods.length / Math.max(2, Math.floor(iw / 56)))
   const hk = hover == null ? null : periods[hover]
   const onKey = (e) => {

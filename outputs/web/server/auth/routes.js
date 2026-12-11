@@ -81,6 +81,8 @@ router.post('/refresh', refreshLimit, sameOriginOnly, async (req, res) => {
   const raw = req.cookies?.[config.cookieName] || (isCli(req.body) && req.body.refreshToken)
   if (!isString(raw, 256)) throw new HttpError(401, 'No session.')
   const s = await rotateSession(raw, req)
+  // another page of this browser rotated the same token a moment ago: its answer carries the new cookie, so leave the cookie alone
+  if (s?.raced) return res.status(401).json({ ok: false, retry: true, error: 'Signing in on another page. Try again.' })
   if (!s) {
     clearRefreshCookie(res)
     throw new HttpError(401, 'Session expired. Please sign in again.')

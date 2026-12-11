@@ -40,6 +40,7 @@ export default function Standing() {
                       <button key={cycle} type="button" className="scell has" onClick={() => open(c, d, cycle)} title={ls.map((l) => `${l.qty} ${shortName(products.find((p) => p.id === l.product_id)?.name)}`).join(', ')}>
                         <span className="olines">{ls.map((l) => <span key={l.id}><ProductArt crops={products.find((p) => p.id === l.product_id)?.crops} size={34} /><i>{l.qty}</i></span>)}</span>
                         {cycle !== 'every' && <small><Icon name="repeat" />every 2 weeks{settings?.rota_week1_start && nextFortnight(settings.rota_week1_start, cycle, d) ? `, next ${fmtShort(nextFortnight(settings.rota_week1_start, cycle, d))}` : ''}</small>}
+                        {ls.every((l) => l.valid_from > isoToday()) && <small>from {fmtShort(ls.map((l) => l.valid_from).sort()[0])}</small>}
                         {ls.some((l) => l.valid_to) && <small>until {fmtShort(ls.find((l) => l.valid_to).valid_to)}</small>}
                       </button>
                     ))}

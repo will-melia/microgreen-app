@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { shortName } from './art/art.jsx'
 import { api } from './auth.jsx'
+import { useClosed } from './Breaks.jsx'
 import { CHANGES, invalidate } from './data.jsx'
 import { Btn, Err, Sheet, toast, useSave } from './kit.jsx'
 import { addDays, dayName, fmtDay, isoToday, midDay, money, plural, sum } from './lib.js'
@@ -18,7 +19,8 @@ const refresh = () => invalidate(...new Set([...CHANGES.orders, ...CHANGES.trays
 export default function MoveOrder({ o, onClose }) {
   const today = isoToday()
   const waiting = (o.status === 'confirmed' || o.status === 'draft') && !o.shop_left       // still to go, so its own day is not a move
-  const days = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => addDays(today, i)).filter((d) => !(waiting && d === o.delivery_date))
+  const closed = useClosed('delivering', o.customer_id)
+  const days = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => addDays(today, i)).filter((d) => !(waiting && d === o.delivery_date) && !closed(d))
   const [q, setQ] = useState(null)                                  // { to, cut, cut_on, harvest_on } once there is something to ask
   const [run, busy, err] = useSave()
 

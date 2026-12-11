@@ -48,3 +48,17 @@ test('lower, higher and zero counts, then a later sowing', async () => {
   const other = await mkUser('weigh-other')
   assert.equal((await call(other, 'POST', `/api/seed-batches/${id}/weigh`, { grams: 5 })).status, 404)
 })
+
+test('a snipped tray weighed afterwards counts the snips, once', async () => {
+  const u = await mkUser('weigh-snip')
+  const p = ok(await call(u, 'POST', '/api/plantings', { crop_id: crop, trays: 1, sown_on: addDays(today, -10) }), 201).id
+  const send = (key, rest) => call(u, 'POST', '/api/trays/outcome', { key, planting_ids: [p], ...rest })
+  ok(await send('snip-test-0001', { snips: [{ planting_id: p, grams: 60 }] }), 201)
+  const id = ok(await send('snip-test-0002', { harvest: { trays: 1 } }), 201).harvests[0]
+  const row = async () => ok(await call(u, 'GET', '/api/harvests')).harvests.find((x) => x.id === id)
+  assert.equal((await row()).snipped_g, 60)
+  ok(await call(u, 'PATCH', `/api/harvests/${id}`, { yield_g: 40 }))
+  assert.equal(Number((await row()).yield_g), 100)
+  ok(await call(u, 'PATCH', `/api/harvests/${id}`, { yield_g: 90 }))      // putting a weight right: what is typed is the whole tray
+  assert.equal(Number((await row()).yield_g), 90)
+})

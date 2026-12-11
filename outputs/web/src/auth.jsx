@@ -16,12 +16,15 @@ async function post(path, body) {
 /** The session's new token, null when signed out, or undefined when the server could not be reached (which says nothing about being signed in). */
 function refreshOnce() {
   refreshing ??= post('/refresh').catch(() => ({ status: 0 })).then(({ status, data }) => {
-    if (status === 0 || status === 429 || status >= 500) return undefined
+    if (status === 0 || status === 429 || status >= 500 || data?.retry) return undefined
     accessToken = data.ok ? data.accessToken : null
     return data.ok ? data : null
   }).finally(() => { refreshing = null })
   return refreshing
 }
+
+/** The Authorization header for a request that cannot go through api() (a streamed answer). */
+export const authHeader = () => (accessToken ? { authorization: `Bearer ${accessToken}` } : {})
 
 /** fetch() with the Bearer token; transparently refreshes once on 401. Returns parsed JSON. */
 export async function api(path, { method = 'GET', body } = {}) {

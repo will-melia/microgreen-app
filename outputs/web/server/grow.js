@@ -10,9 +10,12 @@ import { loadMoves } from './days.js'
 import { logPlantingCost } from './snapshots.js'
 import { todayIso } from './dates.js'
 import { keyOf, once } from './once.js'
+import { OPEN_G } from './partcuts.js'
 
 // Every route here runs through req.db: as this user, under row-level security (see db.js and db/10_security.sql), and each
 // query also names user_id explicitly. Nothing accepts a user id from the client.
+import { RECENT_YIELD, yieldSince } from './needs.js'
+
 export const router = Router()
 router.use(scoped)
 
@@ -106,11 +109,12 @@ router.get('/guide', async (req, res) => {
             exists (select 1 from growing_crops gc where gc.crop_id = c.id and gc.user_id = $1) as growing,
             s.avg_seed_g_per_tray as logged_seed_g_per_tray,
             s.avg_days_to_harvest as logged_days_to_harvest,
-            s.avg_yield_g_per_tray as logged_yield_g_per_tray
+            coalesce(r.g, s.avg_yield_g_per_tray) as logged_yield_g_per_tray
        from crops c
        left join planting_guide g on g.crop_id = c.id and g.user_id = $1
        left join user_crop_stats s on s.crop_id = c.id and s.user_id = $1
-      order by c.crop_group, c.name`, [req.auth.userId])
+       left join (${RECENT_YIELD}) r on r.crop_id = c.id
+      order by c.crop_group, c.name`, [req.auth.userId, yieldSince()])
   res.json({ ok: true, guide: rows })
 })
 
@@ -166,13 +170,14 @@ const PLANTING_SELECT = `
          coalesce(x.trays, 0)::int as trays_discarded,
          (p.trays - coalesce(h.trays, 0) - coalesce(x.trays, 0))::int as trays_remaining,
          case when g.days_to_harvest is not null then p.sown_on + (g.days_to_harvest::int) end as expected_harvest_on,
-         p.sown_on::text as sown_text, (p.sown_on + g.days_to_harvest::int)::text as expected_text
+         p.sown_on::text as sown_text, (p.sown_on + g.days_to_harvest::int)::text as expected_text, coalesce(o.g, 0) as snipped_g
     from plantings p
     join crops c on c.id = p.crop_id
     left join (select planting_id, sum(trays) as trays, sum(trays) filter (where automatic) as unweighed from harvests where user_id = $1 group by planting_id) h
            on h.planting_id = p.id
     left join (select planting_id, sum(trays) as trays from discards where user_id = $1 group by planting_id) x
            on x.planting_id = p.id
+    left join (${OPEN_G}) o on o.planting_id = p.id
     left join planting_guide g on g.crop_id = p.crop_id and g.user_id = p.user_id
     left join seed_batches sb on sb.id = p.seed_batch_id and sb.user_id = p.user_id
    where p.user_id = $1`
@@ -268,7 +273,9 @@ router.patch('/plantings/:id', async (req, res) => {
       auto: 'auto_harvest' in b ? bool(b.auto_harvest, 'Harvest automatically') : p.auto_harvest,
     }
     // automatic harvests follow from the date and tray count, so they are worked out again (autoharvest.js) when one of those is corrected
-    if (next.sown_on !== p.sown_text || next.trays !== p.trays || next.auto !== p.auto_harvest) await c.query('delete from harvests where planting_id=$1 and user_id=$2 and automatic', [pid, req.auth.userId])
+    if (next.sown_on !== p.sown_text || next.trays !== p.trays || next.auto !== p.auto_harvest) {
+      for (const t of ['harvests', 'part_cuts']) await c.query(`delete from ${t} where planting_id=$1 and user_id=$2 and automatic`, [pid, req.auth.userId])
+    }
     await claimBatch(c, req.auth.userId, next.batch)
     const { rows: [h] } = await c.query(
       `select coalesce(sum(trays),0)::int t, min(harvested_on)::text first from harvests where planting_id=$1 and user_id=$2`, [pid, req.auth.userId])
@@ -300,12 +307,19 @@ router.delete('/plantings/:id', async (req, res) => {
 })
 
 // ---- harvest log ---------------------------------------------------------------------------
+// what had been snipped from the opened tray when this harvest finished it: part of that tray's weight
+const SNIPPED_BEFORE = `(select coalesce(sum(pc.grams), 0)::float8 from part_cuts pc
+   where pc.user_id = h.user_id and pc.planting_id = h.planting_id and pc.created_at < h.created_at
+     and pc.created_at > coalesce(greatest(
+       (select max(x.created_at) from harvests x where x.user_id = h.user_id and x.planting_id = h.planting_id and x.created_at < h.created_at),
+       (select max(d.created_at) from discards d where d.user_id = h.user_id and d.planting_id = h.planting_id and d.created_at < h.created_at)), '-infinity'))`
+
 const HARVEST_SELECT = `
   select h.id, h.planting_id, p.crop_id, c.name as crop_name, p.sown_on::text as sown_on, h.harvested_on::text as harvested_on,
          (h.harvested_on - p.sown_on) as days_to_harvest,
          h.trays, h.yield_g, case when h.yield_g is not null then coalesce(h.weighed_trays, h.trays) end as weighed_trays,
          h.tray_weights::float8[] as tray_weights,
-         round(h.yield_g / coalesce(h.weighed_trays, h.trays), 1) as yield_g_per_tray, h.automatic, h.notes
+         round(h.yield_g / coalesce(h.weighed_trays, h.trays), 1) as yield_g_per_tray, h.automatic, h.notes, ${SNIPPED_BEFORE} as snipped_g
     from harvests h
     join plantings p on p.id = h.planting_id and p.user_id = h.user_id
     join crops c on c.id = p.crop_id
@@ -378,15 +392,19 @@ export async function harvestTrays(c, userId, { pids, harvestedOn, trays, each, 
   for (const p of ps) {
     const take = ps.length === 1 ? trays : Math.min(left, p.trays - await traysAccountedFor(c, userId, p.id))
     if (take <= 0) continue
+    const { rows: [opened] } = await c.query(`select g from (${OPEN_G}) o where planting_id = $2`, [userId, p.id])
     await claimTrays(c, userId, p, take, { on: harvestedOn })
     // the last part gets whatever is left of the weight, so the parts always add up to what was typed in
     const w = Math.min(take, toWeigh)
     const own = each && w > 0 ? each.slice(weighed - toWeigh, weighed - toWeigh + w) : null           // each tray's weight goes with its sowing
     const g = w === 0 ? null : own ? total(own) : w === toWeigh ? weightLeft : Math.round(yieldG * w / weighed * 10) / 10
     if (g != null) { weightLeft = Math.round((weightLeft - g) * 1000) / 1000; toWeigh -= w }
+    // an opened tray that is weighed as it is finished: what was snipped from it before belongs to its weight
+    const more = g != null ? opened?.g ?? 0 : 0
+    if (more && own) own[0] += more
     const { rows: [h] } = await c.query(
       'insert into harvests (user_id, planting_id, harvested_on, trays, yield_g, weighed_trays, notes, tray_weights) values ($1,$2,$3,$4,$5,$6,$7,$8) returning id',
-      [userId, p.id, harvestedOn, take, g, w > 0 && w < take ? w : null, notes, own])
+      [userId, p.id, harvestedOn, take, g == null ? null : g + more, w > 0 && w < take ? w : null, notes, own])
     ids.push(h.id)
     left -= take
   }
@@ -405,7 +423,7 @@ router.patch('/harvests/:id', async (req, res) => {
   const hid = id(req.params.id)
   const b = body(req)
   await req.db.tx(async (c) => {
-    const { rows: [h] } = await c.query('select *, harvested_on::text as on_text from harvests where id=$1 and user_id=$2 for update', [hid, req.auth.userId])
+    const { rows: [h] } = await c.query(`select h.*, h.harvested_on::text as on_text, ${SNIPPED_BEFORE} as snipped_g from harvests h where h.id=$1 and h.user_id=$2 for update`, [hid, req.auth.userId])
     if (!h) throw new HttpError(404, 'Harvest not found.')
     const { rows: [p] } = await c.query('select *, sown_on::text as sown_text from plantings where id=$1 and user_id=$2 for update', [h.planting_id, req.auth.userId])
     const next = {
@@ -418,6 +436,11 @@ router.patch('/harvests/:id', async (req, res) => {
     // Tray-by-tray weights stay unless a new weight is sent over them.
     const each = trayWeightsOf('tray_weights' in b ? b.tray_weights : 'yield_g' in b || 'weighed_trays' in b ? null : h.tray_weights?.map(Number), next.trays)
     if (each) next.yield_g = total(each)
+    // weighed for the first time after cutting: what was snipped earlier belongs to it, as when it is weighed at the cut
+    if (h.yield_g == null && next.yield_g != null && h.snipped_g > 0) {
+      next.yield_g = Math.round((next.yield_g + h.snipped_g) * 1000) / 1000
+      if (each) each[0] += h.snipped_g
+    }
     next.weighed = next.yield_g === null ? null : weighedOf(each ? each.length : 'weighed_trays' in b ? b.weighed_trays : h.weighed_trays, next.trays, next.yield_g)
     if (h.automatic && next.yield_g === null && next.trays !== h.trays) throw new HttpError(400, 'Type the weight as well, or delete this row to put the trays back on the shelves.')
     if (next.harvested_on > today()) throw new HttpError(400, 'Harvested on cannot be in the future.')
@@ -533,9 +556,11 @@ router.delete('/discards/:id', async (req, res) => {
 router.get('/yield', async (req, res) => {
   const { rows } = await req.db.query(
     `select s.crop_id, c.name as crop_name, c.crop_group, s.avg_yield_g_per_tray, s.avg_seed_g_per_tray,
-            s.avg_days_to_harvest, s.harvest_count, s.total_trays, s.total_yield_g, s.updated_at
+            s.avg_days_to_harvest, s.harvest_count, s.total_trays, s.total_yield_g, s.updated_at,
+            r.g as recent_yield_g_per_tray, r.n as recent_harvest_count
        from user_crop_stats s join crops c on c.id = s.crop_id
-      where s.user_id = $1 order by c.crop_group, c.name`, [req.auth.userId])
+       left join (${RECENT_YIELD}) r on r.crop_id = s.crop_id
+      where s.user_id = $1 order by c.crop_group, c.name`, [req.auth.userId, yieldSince()])
   const totals = rows.reduce((a, r) => ({ trays: a.trays + r.total_trays, grams: a.grams + Number(r.total_yield_g), harvests: a.harvests + r.harvest_count }),
     { trays: 0, grams: 0, harvests: 0 })
   // trays that failed, against trays sown: yield averages only see the harvested ones, so this is the other half of the picture

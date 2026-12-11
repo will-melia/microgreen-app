@@ -50,13 +50,15 @@ export default function History() {
           <table className="table hist"><thead><tr><th>Crop</th><th>Sown</th><th className="r">Trays</th><th>What became of it</th><th className="r">Weight</th><th className="r">Cost</th></tr></thead>
             <tbody>{shown.map(({ p, h, d }) => {
               const un = h.filter((x) => x.yield_g == null), got = h.filter((x) => x.yield_g != null)
+              const asked = h.filter(unweighed)
+              const one = un.length === 1 ? un[0] : asked.length === 1 ? asked[0] : null     // the one cut a weight typed in the row belongs to
               return (
                 <tr key={p.id} className="hit" onClick={() => setOpen(p.id)}>
                   <td><button type="button" className="with-art" onClick={() => setOpen(p.id)}><CropArt id={p.crop_id} size={30} />{shortName(p.crop_name)}</button></td>
                   <td>{fmtDay(p.sown_on)}</td>
                   <td className="r mono">{p.trays}</td>
                   <td><span className="row wrap" style={{ gap: 5 }}>{p.trays_remaining > 0 && <Tag tone="good">{p.trays_remaining === p.trays ? 'Growing' : `${p.trays_remaining} growing`}</Tag>}{h.length > 0 && <Tag>{`Harvested ${[...new Set([h.at(-1), h[0]].map((x) => fmtShort(x.harvested_on)))].join(' to ')}`}</Tag>}{d.map((x) => <Tag key={x.id} tone="bad">{x.trays} lost: {reasonName(x.reason).toLowerCase()}</Tag>)}</span></td>
-                  <td className="r mono" onClick={(e) => un.length === 1 && e.stopPropagation()}>{un.length === 1 ? <Weigh h={un[0]} /> : got.length ? <>{grams(sum(got, (x) => x.yield_g))}{got.some((x) => weighedTrays(x) < x.trays) && <small className="part-w">{sum(got, weighedTrays)} of {sum(h, (x) => x.trays)} weighed</small>}</> : '—'}</td>
+                  <td className="r mono" onClick={(e) => one && e.stopPropagation()}>{one ? <Weigh key={one.id} h={one} which={h.length > 1 ? fmtShort(one.harvested_on) : null} /> : got.length ? <>{grams(sum(got, (x) => x.yield_g))}{got.some((x) => weighedTrays(x) < x.trays) && <small className="part-w">{sum(got, weighedTrays)} of {sum(h, (x) => x.trays)} weighed</small>}</> : asked.length ? <button type="button" className="textlink">Weigh {asked.length} cuts</button> : '—'}</td>
                   <td className="r mono" title={(p.cost_missing ?? []).join('; ')}>{p.total_cost == null ? '—' : money(p.total_cost)}</td>
                 </tr>
               )
@@ -70,16 +72,17 @@ export default function History() {
   )
 }
 
-function Weigh({ h }) {
+function Weigh({ h, which }) {
   const [v, setV] = useState('')
   const save = () => v !== '' && Number(v) > 0 && tryTo(() => write(`/api/harvests/${h.id}`, { method: 'PATCH', body: { yield_g: Number(v) } }, CHANGES.trays), `${num(v)} g saved`)
-  return <form className="weigh-in" onSubmit={(e) => { e.preventDefault(); save() }}><input type="number" inputMode="decimal" min="0" step="any" placeholder="g" aria-label={`Weight of ${h.crop_name} harvested ${fmtDay(h.harvested_on)}, grams`} value={v} onChange={(e) => setV(e.target.value)} onBlur={save} /></form>
+  const about = [which && `${plural(h.trays, 'tray')}, ${which}`, h.snipped_g > 0 && `+${grams(h.snipped_g)} snipped`].filter(Boolean)
+  return <form className="weigh-in" onSubmit={(e) => { e.preventDefault(); save() }}><input type="number" inputMode="decimal" min="0" step="any" placeholder="g" aria-label={`Weight of ${h.crop_name} harvested ${fmtDay(h.harvested_on)}, grams`} value={v} onChange={(e) => setV(e.target.value)} onBlur={save} />{about.map((t) => <small key={t} className="part-w">{t}</small>)}</form>
 }
 
 function OneSowing({ p, h, d, onClose }) {
   return (
     <Sheet tone="sow" title={shortName(p.crop_name)} sub={`${plural(p.trays, 'tray')} sown ${fmtDay(p.sown_on)}`} art={<CropArt id={p.crop_id} size={46} />} onClose={onClose}>
-      {h.length > 0 && <div className="group"><h3><Icon name="harvest" />Harvested</h3>{h.map((x) => <OneHarvest key={x.id} h={x} />)}</div>}
+      {h.length > 0 && <div className="group"><h3><Icon name="harvest" />Harvested</h3>{h.map((x) => <OneHarvest key={`${x.id}|${x.yield_g}|${x.trays}`} h={x} />)}</div>}
       {d.length > 0 && <div className="group"><h3><Icon name="trash" />Thrown away</h3>{d.map((x) => <OneLoss key={`${x.id}|${x.trays}|${x.reason}|${x.discarded_on}`} x={x} p={p} />)}</div>}
       <div className="group"><h3><Icon name="sow" />The sowing</h3><SowingForm p={p} onDone={onClose} /></div>
     </Sheet>
@@ -127,6 +130,7 @@ function OneHarvest({ h }) {
       <div className="two"><div className="field"><span>Trays</span><Stepper small value={f.trays} min={1} label="trays" onChange={(v) => setF({ ...f, trays: v })} /></div>
         <Field label="Day"><input type="date" max={isoToday()} value={f.harvested_on} onChange={(e) => setF({ ...f, harvested_on: e.target.value })} /></Field></div>
       <Weight value={f.weight} trays={Number(f.trays) || 1} onChange={(weight) => setF({ ...f, weight })} />
+      {h.yield_g == null && h.snipped_g > 0 && <p className="muted">{grams(h.snipped_g)} was snipped earlier and is added to what you type.</p>}
       <Err msg={err} />
       <div className="row">{changed && <Btn className="small" kind="primary" icon="check" busy={busy} onClick={save}>Save</Btn>}<Btn className="small" icon="undo" onClick={remove}>Put back on the shelf</Btn>{h.automatic && <small className="muted">Written down by the app</small>}</div>
       <button type="submit" hidden />

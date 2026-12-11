@@ -48,7 +48,7 @@ export async function rotateSession(raw, req) {
     return { user, ...r }
   })
   if (out.fail === 'reuse') await audit('refresh_reuse_detected', { req, userId: out.userId })
-  if (out.fail) return null
+  if (out.fail) return out.fail === 'grace' ? { raced: true } : null
   return { ...out, accessToken: await signAccessToken(out.user), expiresIn: config.accessTtlSec }
 }
 

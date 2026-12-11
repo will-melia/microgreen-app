@@ -88,8 +88,10 @@ function Notes({ c }) {
 const OrderRow = ({ o, onOpen }) => <li><button type="button" className="rowhit" onClick={() => onOpen(o.id)}><span className="grow"><b>{dayName(o.delivery_date)}</b><small>{orderWords(o)}</small></span><State o={o} /><span className="mono">{o.shop_stock ? '' : money(o.total)}</span></button></li>
 const useOrders = (id) => (useResource(keys.orders).data?.orders ?? NONE).filter((o) => o.customer_id === id)
 const useTotals = (id) => (useResource(keys.customerSummary).data?.customers ?? NONE).find((s) => s.customer_id === id)
-const pastOf = (orders) => { const today = isoToday(); return orders.filter((o) => o.delivery_date < today).sort((a, b) => b.delivery_date.localeCompare(a.delivery_date)).slice(0, 8) }
-const comingOf = (orders) => { const today = isoToday(); return orders.filter((o) => o.delivery_date >= today && o.status !== 'cancelled').sort((a, b) => a.delivery_date.localeCompare(b.delivery_date)).slice(0, 4) }
+// done already, so it is history even when it was today
+const happened = (o, today) => o.delivery_date < today || (o.delivery_date === today && (o.status === 'delivered' || o.shop_stock))
+const pastOf = (orders) => { const today = isoToday(); return orders.filter((o) => happened(o, today) && !(o.status === 'cancelled' && o.held_status)).sort((a, b) => b.delivery_date.localeCompare(a.delivery_date)).slice(0, 8) }
+const comingOf = (orders) => { const today = isoToday(); return orders.filter((o) => o.delivery_date >= today && !happened(o, today) && o.status !== 'cancelled').sort((a, b) => a.delivery_date.localeCompare(b.delivery_date)).slice(0, 4) }
 const Totals = ({ sum, owed }) => (sum?.orders > 0 ? <p className="muted">{plural(sum.orders, 'order')}, {money0(sum.total_sold)} in all{owed ? `, ${money(owed.owed)} owed` : ''}.</p> : null)
 
 // ---- someone you are trying to win ---------------------------------------------------------------------------------
@@ -149,7 +151,7 @@ function CustomerPanel({ c, onClose }) {
         <div className="group"><h3><Icon name="repeat" />Standing order<button type="button" className="textlink" onClick={() => setEdit({ customer_id: c.id, repeat: 'every' })}>Add a day</button></h3>
           {standing.length ? standing.map((ls) => (
             <button key={ls[0].id} type="button" className="card stand-card" onClick={() => setEdit({ customer_id: c.id, was: { weekday: ls[0].weekday, cycle: ls[0].cycle } })}>
-              <span className="row"><b className="grow">{ls[0].cycle === 'every' ? `Every ${DAY_LONG[ls[0].weekday]}` : `Every other ${DAY_LONG[ls[0].weekday]}`}</b><Icon name="edit" /></span>
+              <span className="row"><b className="grow">{ls[0].cycle === 'every' ? `Every ${DAY_LONG[ls[0].weekday]}` : `Every other ${DAY_LONG[ls[0].weekday]}`}{ls.every((l) => l.valid_from > isoToday()) && <small> from {fmtShort(ls.map((l) => l.valid_from).sort()[0])}</small>}</b><Icon name="edit" /></span>
               <span className="olines">{ls.map((l) => { const p = products.find((x) => x.id === l.product_id); return <span key={l.id} title={p?.name}><ProductArt crops={p?.crops} size={34} /><i>{l.qty}</i><small>{shortName(p?.name)}</small></span> })}</span>
             </button>
           )) : <p className="muted">None. They order when they like.</p>}

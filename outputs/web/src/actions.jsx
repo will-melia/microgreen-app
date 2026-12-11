@@ -1,3 +1,4 @@
+import { useClosed } from './Breaks.jsx'
 import { CHANGES, invalidate, keys, peek, useResource, write } from './data.jsx'
 import { saveOnce, undoSave } from './once.js'
 import { cutParts } from './planned.js'
@@ -70,7 +71,7 @@ export const dropSow = (row) => tryTo(async () => {
  * What happened to the trays of one shelf tile, or of one crop (`g.ids` = its sowings): some harvested, some thrown away, or both, in one save.
  * The harvest takes the oldest first; what is left over simply stays growing.
  */
-export const outcome = (g, { harvested = null, lost = null, on } = {}) => tryTo(async () => {
+export const outcome = (g, { harvested = null, lost = null, snips = NONE, on } = {}) => tryTo(async () => {
   const ids = g.ids ?? [g.id]
   const what = {
     planting_ids: ids, ...(on && on !== isoToday() ? { on } : {}),
@@ -78,6 +79,7 @@ export const outcome = (g, { harvested = null, lost = null, on } = {}) => tryTo(
       trays: harvested.trays, yield_g: harvested.weight ?? null, ...(harvested.each ? { tray_weights: harvested.each } : {}),
       ...(harvested.weight != null && harvested.weighed < harvested.trays ? { weighed_trays: harvested.weighed } : {}),
     } } : {}),
+    ...(snips.length ? { snips } : {}),
     ...(lost ? { losses: [{ trays: lost.trays, reason: lost.reason, ...(lost.notes ? { notes: lost.notes } : {}) }] } : {}),
   }
   const mine = peek(keys.plantings)?.plantings.filter((p) => ids.includes(p.id))
@@ -85,6 +87,7 @@ export const outcome = (g, { harvested = null, lost = null, on } = {}) => tryTo(
   const words = []
   if (harvested) words.push(`${plural(harvested.trays, 'tray')} of ${shortName(g.crop_name)} harvested${harvested.weight == null ? ', not weighed' : `, ${grams(harvested.weight)}${harvested.weighed < harvested.trays ? ` from ${plural(harvested.weighed, 'tray')}` : ''}`}`)
   if (lost) words.push(`${harvested ? `${lost.trays}` : plural(lost.trays, 'tray')} thrown away`)
+  if (snips.length) words.push(`${grams(sum(snips, (s) => s.grams))} of ${shortName(g.crop_name)} cut, the tray stays`)
   done(x, words.join(', '), 'trays')
 })
 
@@ -121,8 +124,9 @@ export function useSoldProducts() {
 /** The next few delivery days: your delivery days from Setup, or simply the next days when none are set. */
 export function useDeliveryDays(n = 4) {
   const days = useResource(keys.settings).data?.settings.delivery_days ?? NONE
+  const closed = useClosed()
   const out = []
-  for (let i = 0; out.length < n && i < 28; i++) { const d = addDays(isoToday(), i); if (!days.length || days.includes(isoDow(d))) out.push(d) }
+  for (let i = 0; out.length < n && i < 56; i++) { const d = addDays(isoToday(), i); if ((!days.length || days.includes(isoDow(d))) && !closed(d)) out.push(d) }
   return out
 }
 
@@ -183,7 +187,7 @@ export function useShelf() {
   const cuts = new Map()                                                     // planting id -> the days the plan cuts from it
   for (const d of plan?.days ?? NONE) {
     for (const i of d.items) {
-      for (const p of cutParts(i)) if (p.trays > 0) cuts.set(p.planting_id, [...(cuts.get(p.planting_id) ?? []), { day: d.date, trays: p.trays, ordered: p.ordered }])
+      for (const p of cutParts(i)) if (p.trays > 0 || p.part_g > 0) cuts.set(p.planting_id, [...(cuts.get(p.planting_id) ?? []), { day: d.date, trays: p.trays, ordered: p.ordered, g: p.part_g ?? 0 }])
     }
   }
   const rows = [...groupBy(live, (p) => `${p.crop_id}|${day10(p.sown_on)}`).values()].map((parts) => {
@@ -193,16 +197,17 @@ export function useShelf() {
     const age = daysBetween(sown, today), total = due ? daysBetween(sown, due) : null
     const item = toCut.find((i) => i.crop_id === p.crop_id), ids = parts.map((x) => x.id)
     const mine = ids.flatMap((id) => cuts.get(id) ?? [])
-    const planned = [...groupBy(mine, (c) => c.day).entries()].map(([day, list]) => ({ day, trays: sum(list, (c) => c.trays), ordered: sum(list, (c) => c.ordered) })).sort((a, b) => a.day.localeCompare(b.day))
+    const planned = [...groupBy(mine, (c) => c.day).entries()].map(([day, list]) => ({ day, trays: sum(list, (c) => c.trays), ordered: sum(list, (c) => c.ordered), g: sum(list, (c) => c.g) })).sort((a, b) => a.day.localeCompare(b.day))
     const suggest = sum((item?.parts ?? NONE).filter((x) => ids.includes(x.planting_id)), (x) => x.trays)
     const dark = Number(g?.blackout_days) || 0
     return {
       key: `${p.crop_id}|${sown}`, crop_id: p.crop_id, crop_name: p.crop_name, ids, parts, sown, due, ready, age, total, planned,
       trays: sum(parts, (x) => x.trays), trays_remaining: sum(parts, (x) => x.trays_remaining),
       // how many of them to cut today; `unsure` = there are orders, but nobody has said what a tray gives
+      snipped: sum(parts, (x) => x.snipped_g ?? 0),                          // grams gone from an opened tray
       suggest, unsure: item?.needed === null && plan.cutting_days.length > 0,
       covered: age < dark, uncover: dark ? addDays(sown, dark) : null, grown: total ? Math.min(1, age / total) : Math.min(1, age / 10),
-      is_ready: (due != null && due <= today) || suggest > 0,
+      is_ready: (due != null && due <= today) || suggest > 0 || planned.some((c) => c.day === today),
     }
   }).sort((a, b) => (a.due ?? '9').localeCompare(b.due ?? '9') || a.crop_name.localeCompare(b.crop_name))
   return { res, rows }

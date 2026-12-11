@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { items, useDeliveryDays } from './actions.jsx'
 import Icon from './art/icons.jsx'
+import { useBreaks, useClosed } from './Breaks.jsx'
 import { ProductArt, shortName } from './art/art.jsx'
 import { CHANGES, invalidate, keys, useResource, write } from './data.jsx'
 import { Btn, Chips, DayPick, Empty, Err, Field, More, Seg, Sheet, Tag, Tiles, toast, useSave } from './kit.jsx'
@@ -71,10 +72,14 @@ export default function OrderForm({ customer_id, day: startDay, repeat = 'once',
   const [charge, setCharge] = useState('')
   const [notes, setNotes] = useState('')
   const [ends, setEnds] = useState('')
+  const [startsPicked, setStarts] = useState(null)
   const [run, busy, err] = useSave()
 
   const day = pickedDay ?? days[0] ?? isoToday()
   const wd = weekday ?? isoDow(day)
+  const closed = useBreaks().find((b) => b.delivering && day >= b.first_day && day <= b.last_day && (!b.customer_id || b.customer_id === cust))
+  const off = useClosed('delivering', cust)
+  const firstOpen = (d) => { for (let i = 0; i < 12 && off(d); i++) d = addDays(d, 14); return d }      // a fortnightly day that is really delivered
   const who = customers.find((c) => c.id === cust)
   const mine = useMemo(() => orders.filter((o) => o.customer_id === cust && o.status !== 'cancelled' && items(o).some((l) => l.product_id && !l.one_off)), [orders, cust])
   // what they buy most first, then the rest
@@ -89,6 +94,9 @@ export default function OrderForm({ customer_id, day: startDay, repeat = 'once',
   const extras = started(oneOffs), gap = oneOffGap(oneOffs)                        // one-offs only go on a just-once order
   const count = chosen.reduce((a, p) => a + Number(qty[p.id]), 0) + (mode === 'once' ? extras.reduce((a, x) => a + (Number(x.qty) || 0), 0) : 0)
 
+  // a standing order that has not started yet shows its start date
+  const startsNow = was ? rota.filter((r) => r.customer_id === cust && r.weekday === was.weekday && r.cycle === was.cycle && isCurrent(r)).map((r) => r.valid_from).sort()[0] : null
+  const starts = startsPicked ?? (startsNow > isoToday() ? startsNow : '')
   const already = !was && cust && mode === 'every' ? standing(cust, wd, 'every') : null
   const hasAlready = already && Object.keys(already).length > 0
 
@@ -100,7 +108,7 @@ export default function OrderForm({ customer_id, day: startDay, repeat = 'once',
     } else {
       const before = was ? Object.entries(standing(cust, was.weekday, was.cycle)).map(([id, q]) => ({ product_id: Number(id), qty: q })) : mode === 'every' ? Object.entries(already ?? {}).map(([id, q]) => ({ product_id: Number(id), qty: q })) : []
       const merged = was || !hasAlready ? lines : [...before.filter((b) => !lines.some((l) => l.product_id === b.product_id)), ...lines]
-      const r = await write('/api/standing-orders', { method: 'PUT', body: { customer_id: cust, weekday: wd, cycle: mode, first_on: mode === 'fortnight' ? day : undefined, was, lines: merged, ...(ends ? { ends_on: ends } : {}) } }, CHANGES.standing)
+      const r = await write('/api/standing-orders', { method: 'PUT', body: { customer_id: cust, weekday: wd, cycle: mode, first_on: mode === 'fortnight' ? day : undefined, was, lines: merged, ...(startsPicked != null ? { starts_on: startsPicked } : {}), ...(ends ? { ends_on: ends } : {}) } }, CHANGES.standing)
       toast(merged.length ? `${who.name}: ${mode === 'every' ? `every ${DAY_LONG[wd]}` : `every other ${DAY_LONG[wd]}`}` : `${who.name}: standing order ended`, {
         undo: async () => {
           await write('/api/standing-orders', { method: 'PUT', body: { customer_id: cust, weekday: was?.weekday ?? wd, cycle: was?.cycle ?? r.cycle, was: { weekday: r.weekday, cycle: r.cycle }, lines: before } })
@@ -127,9 +135,10 @@ export default function OrderForm({ customer_id, day: startDay, repeat = 'once',
       {cust && <>
         {!was && <Seg label="How often" value={mode} onChange={setMode} options={[['once', 'Just once'], ['every', 'Every week', 'repeat'], ['fortnight', 'Every 2 weeks', 'repeat']]} />}
         {was && <Seg label="How often" value={mode} onChange={setMode} options={[['every', 'Every week', 'repeat'], ['fortnight', 'Every 2 weeks', 'repeat']]} />}
+        {mode === 'once' && closed && <p className="say warn"><Icon name="alert" /><span>No deliveries {closed.customer_id ? 'to them' : 'from the farm'} until {fmtShort(closed.last_day)}. Save it and it goes anyway.</span></p>}
         {mode === 'once' ? <DayPick value={day} days={days} onChange={setDay} />
           : <div className="group"><Chips label="Delivery day" value={wd} onChange={changeWeekday} options={WEEKDAYS} />
-            {mode === 'fortnight' && <Chips label="First delivery" value={fortnightDays.includes(day) ? day : fortnightDays[0]} onChange={setDay} options={fortnightDays.map((d) => [d, `Starting ${fmtShort(d)}`])} />}
+            {mode === 'fortnight' && <Chips label="First delivery" value={fortnightDays.includes(day) ? day : fortnightDays[0]} onChange={setDay} options={fortnightDays.map((d) => [d, `Starting ${fmtShort(firstOpen(d))}`])} />}
           </div>}
         {hasAlready && <p className="say"><Icon name="repeat" />{who?.name} already gets a standing order on {DAY_LONG[wd]}. This is added to it.</p>}
         {!was && last && <button type="button" className="again" onClick={() => (chosen.length ? setQty({}) : fill(last))}><Icon name={chosen.length ? 'undo' : 'copy'} /><span><b>{chosen.length ? 'Start again' : 'Same as last time'}</b><small>{chosen.length ? chosen.map((p) => `${qty[p.id]} ${shortName(p.name)}`).join(', ') : items(last).filter((l) => !l.one_off).map((l) => `${l.qty_ordered} ${shortName(l.name)}`).join(', ')}</small></span></button>}
@@ -142,12 +151,12 @@ export default function OrderForm({ customer_id, day: startDay, repeat = 'once',
         {mode === 'once' ? <OneOffs value={oneOffs} onChange={setOneOffs} />
           : extras.length > 0 && <p className="say warn"><Icon name="alert" />One-off products only go on a just-once order, so {extras.map((x) => x.name.trim() || 'the one-off').join(', ')} will be left off.</p>}
         {mode === 'once' && gap && <p className="say warn"><Icon name="tag" />{gap}</p>}
-        <More label={mode === 'once' ? 'Change a price, delivery charge, note' : 'End date'}>
+        <More label={mode === 'once' ? 'Change a price, delivery charge, note' : starts ? `Starts ${fmtShort(starts)}` : 'Starts later, or ends'}>
           {mode === 'once' ? <>
             {chosen.length > 0 && <div className="three">{chosen.map((p) => <Field key={p.id} label={shortName(p.name)} suffix="each"><input type="number" inputMode="decimal" step="any" min="0" value={price[p.id] ?? priceText(priceOf(p, cust))} onChange={(e) => setPrice({ ...price, [p.id]: e.target.value })} /></Field>)}</div>}
             <div className="three"><Field label="Delivery charge"><input type="number" inputMode="decimal" step="any" min="0" placeholder="0" value={charge} onChange={(e) => setCharge(e.target.value)} /></Field></div>
             <Field label="Note"><textarea value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
-          </> : <Field label="Last day (leave empty to carry on)"><input type="date" min={isoToday()} value={ends} onChange={(e) => setEnds(e.target.value)} /></Field>}
+          </> : <div className="two"><Field label="First day (empty: now)"><input type="date" min={isoToday()} value={starts} onChange={(e) => setStarts(e.target.value)} /></Field><Field label="Last day (empty: carry on)"><input type="date" min={starts || isoToday()} value={ends} onChange={(e) => setEnds(e.target.value)} /></Field></div>}
         </More>
         <Err msg={err} />
       </>}

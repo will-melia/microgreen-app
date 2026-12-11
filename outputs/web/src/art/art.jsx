@@ -32,7 +32,13 @@ export function useCropMap() {
   return (id) => crops?.find((c) => c.id === id)
 }
 /** Short crop name: "Sunflower (Black Oil / Small Black Seeded)" is far too long for a tile. The full name stays in the title. */
-export const shortName = (name) => String(name ?? '').replace(/\s*\([^)]*\)/g, '').replaceAll('/', ' / ').replace(/ +/g, ' ').trim()
+// Two catalogue sunflowers differ only inside the brackets, so those keep a short form of it: "Sunflower (Black Oil)", "Sunflower (Tiny)".
+const SAME_WITHOUT_BRACKETS = /^Sunflower \(/
+export const shortName = (name) => {
+  const s = String(name ?? '')
+  const short = SAME_WITHOUT_BRACKETS.test(s) ? s.replace(/(?: Seeded)?(?: *\/[^)]*)?\)/, ')') : s.replace(/\s*\([^)]*\)/g, '')
+  return short.replaceAll('/', ' / ').replace(/ +/g, ' ').trim()
+}
 
 /** One crop. Give it a crop, or just its id. */
 export function CropArt({ crop, id, size = 44, className = '' }) {

@@ -6,7 +6,7 @@ import { CropArt, shortName } from './art/art.jsx'
 import { CHANGES, invalidate, keys, useResource, write } from './data.jsx'
 import { Btn, Chips, Empty, Err, Field, Form, Head, More, Sheet, Stat, Switch, Tag, Wait, ask, toast, tryTo, useSave } from './kit.jsx'
 import { NONE, addDays, day10, grams, groupBy, isoToday, money, num, pct, plural, sum } from './lib.js'
-import { Tabs } from './nav.jsx'
+import { Tabs, useAdd } from './nav.jsx'
 
 const ALLERGENS = ['celery', 'gluten', 'crustaceans', 'eggs', 'fish', 'lupin', 'milk', 'molluscs', 'mustard', 'nuts', 'peanuts', 'sesame', 'soya', 'sulphites']
 const KINDS = [['brassica', 'Brassica'], ['mustard', 'Mustard'], ['legume', 'Pea or bean'], ['herb', 'Herb'], ['root/leaf', 'Root or leaf'], ['flower', 'Flower'], ['grain/grass', 'Grain or grass'], ['shoot', 'Shoot'], ['mix', 'Mix of several']]
@@ -34,7 +34,7 @@ export default function Crops() {
             <button key={c.id} type="button" className="card crop" onClick={() => show(c.id)} title={c.name}>
               <CropArt crop={c} size={86} />
               <b>{shortName(c.name)}</b>
-              {c.is_mix ? <small>Mix</small> : g?.days_to_harvest == null ? <Tag tone="warn">Add days</Tag> : <small>{num(g.days_to_harvest, 1)} days{y?.avg_yield_g_per_tray ? ` · ${grams(y.avg_yield_g_per_tray)} a tray` : g.est_yield_g_per_tray ? ` · about ${grams(g.est_yield_g_per_tray)} a tray` : ''}</small>}
+              {c.is_mix ? <small>Mix</small> : g?.days_to_harvest == null ? <Tag tone="warn">Add days</Tag> : <small>{num(g.days_to_harvest, 1)} days{(y?.avg_yield_g_per_tray || g.est_yield_g_per_tray) && <span className="block">{y?.avg_yield_g_per_tray ? `${grams(y.recent_yield_g_per_tray ?? y.avg_yield_g_per_tray)} a tray` : `about ${grams(g.est_yield_g_per_tray)} a tray`}</span>}</small>}
             </button>
           )
         })}
@@ -81,7 +81,7 @@ function CropPanel({ crop, guide, crops, onClose }) {
   return (
     <Sheet tone="sow" title={shortName(crop.name)} sub={crop.name !== shortName(crop.name) ? crop.name : KINDS.find(([k]) => k === crop.category)?.[1]} art={<CropArt crop={crop} size={58} />} onClose={onClose}>
       {!crop.is_mix && (y || cost || guide?.est_yield_g_per_tray) && <div className="stats three-s">
-        <Stat label="A tray gives" value={y ? grams(y.avg_yield_g_per_tray) : guide?.est_yield_g_per_tray ? `~${grams(guide.est_yield_g_per_tray)}` : '—'} sub={y ? plural(y.harvest_count, 'harvest') : guide?.est_yield_g_per_tray ? 'your estimate' : 'weigh one'} />
+        <Stat label="A tray gives" value={y ? grams(y.recent_yield_g_per_tray ?? y.avg_yield_g_per_tray) : guide?.est_yield_g_per_tray ? `~${grams(guide.est_yield_g_per_tray)}` : '—'} sub={y?.recent_harvest_count ? `${plural(y.recent_harvest_count, 'harvest')}, last 6 weeks` : y ? 'none weighed for 6 weeks' : guide?.est_yield_g_per_tray ? 'your estimate' : 'weigh one'} />
         <Stat label="A tray costs" value={cost?.total_per_tray == null ? '—' : money(cost.total_per_tray)} sub={cost?.lines_missing_cost ? 'a price is missing' : cost ? 'with running costs' : 'say what goes in'} />
         <Stat label="Lost" value={sown ? pct(lost / sown) : '—'} sub={`of ${plural(sown, 'tray')}`} /></div>}
       <Chips label="Show" value={tab} onChange={setTab} options={crop.is_mix ? [['mix', 'What is in it', 'mix'], ['about', 'About', 'note']] : [['grow', 'Growing', 'sow'], ['cost', 'What goes in', 'soil'], ['about', 'About', 'note']]} />
@@ -134,6 +134,7 @@ function Recipe({ crop, g, cost }) {
   const all = useResource(keys.recipes).data?.items ?? NONE
   const [pick, setPick] = useState('')
   const [qty, setQty] = useState('')
+  const addNew = useAdd()
   const free = items.filter((i) => !i.archived && !lines.some((l) => l.item_id === i.id) && ['seed', 'compost', 'other'].includes(i.category ?? 'other') && (i.category !== 'seed' || i.name.toLowerCase().includes(shortName(crop.name).toLowerCase().split(' ')[0])))
   const chosen = items.find((i) => String(i.id) === pick)
   const seed = chosen?.category === 'seed'
@@ -161,6 +162,8 @@ function Recipe({ crop, g, cost }) {
       ))}</ul>}
       {!lines.length && <p className="muted">Say what one tray uses (seed, compost) and the app works out what every tray and punnet costs you.</p>}
       {common && !lines.some((l) => l.category !== 'seed') && <button type="button" className="again" onClick={copy}><Icon name="copy" /><span><b>Same as most of your crops</b><small>{num(common.qty_per_tray, 1)} {common.unit} of {common.item_name}</small></span></button>}
+      {/* nothing of this kind bought yet: an empty list would be a dead end, so offer the way to add one */}
+      {!lines.length && !free.length && <div><Btn icon="plus" onClick={() => addNew('buy', { kind: 'supply' })}>Add compost or another supply</Btn></div>}
       <div className="row wrap">
         <select aria-label="Add" value={pick} onChange={(e) => setPick(e.target.value)} style={{ flex: '1 1 190px', width: 'auto' }}><option value="">Add something…</option>{free.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}</select>
         {chosen && !seed && <span className="with-suffix" style={{ width: 130 }}><input type="number" inputMode="decimal" step="any" min="0" aria-label="Amount per tray" placeholder="Per tray" value={qty} onChange={(e) => setQty(e.target.value)} autoFocus /><i>{chosen.unit}</i></span>}

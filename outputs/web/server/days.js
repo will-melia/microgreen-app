@@ -11,11 +11,11 @@ export const router = Router()
 router.use(scoped)
 
 /** Map from_date -> to_date of one kind ('sow' or 'harvest'). */
-export async function loadMoves(db, userId, kind) {
+export async function loadMoves(db, userId, kind, { ignoreUnattended = false } = {}) {
   const { rows } = await db.query('select from_date::text as f, to_date::text as t from day_moves where user_id = $1 and kind = $2', [userId, kind])
   const moves = new Map(rows.map((r) => [r.f, r.t]))
   if (kind === 'harvest') {                                       // a day you are not harvesting at all (a closure) is never a cutting day
-    const { rows: closed } = await db.query('select first_day::text as a, last_day::text as b from breaks where user_id = $1 and harvesting', [userId])
+    const { rows: closed } = await db.query('select first_day::text as a, last_day::text as b from breaks where user_id = $1 and harvesting and not ($2 and unattended)', [userId, ignoreUnattended])
     if (closed.length) moves.shut = (d) => closed.some((x) => d >= x.a && d <= x.b)
   }
   return moves
@@ -102,8 +102,9 @@ router.post('/week-days', async (req, res) => {
     }
     if (s.delivery_days.includes(from)) await save('delivery_days', swap(s.delivery_days, from, to))
     // This week stays as it is when only one of the two days has gone by: otherwise someone would get two deliveries, or none.
+    // Today's own delivery stays where it is too.
     const today = todayIso(), now = isoDow(today)
-    const start = (from <= now) === (to < now) ? today : addDays(today, 8 - now)
+    const start = from !== now && (from < now) === (to < now) ? today : addDays(today, 8 - now)
     const { rows } = await c.query(
       `select id, customer_id, valid_from::text as valid_from from customer_rota
         where user_id = $1 and weekday = $2 and (valid_to is null or valid_to >= $3::date) for update`, [uid, from, start])

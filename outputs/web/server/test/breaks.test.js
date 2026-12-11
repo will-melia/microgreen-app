@@ -145,3 +145,86 @@ test('a batch ready during a closure waits for you instead of being written down
   assert.equal(ok(await call(u, 'GET', '/api/plantings')).plantings.find((p) => p.id === ready).trays_remaining, 4)
   ok(await call(u, 'POST', '/api/harvests', { planting_id: ready, trays: 4 }), 201)
 })
+
+test('an empty farm loses sowings across the break and shows when cutting can start again', async () => {
+  const { u, cust, oneOff } = await farm('unattended')
+  ok(await call(u, 'PUT', '/api/settings', { harvest_days: [1, 2, 3, 4, 5, 6, 7] }))
+  const cafe = await cust('Cafe'), shop = await cust('Shop')
+  const atRisk = ok(await call(u, 'POST', '/api/plantings', { crop_id: pea, trays: 3, sown_on: today }), 201).id
+  const ready = ok(await call(u, 'POST', '/api/plantings', { crop_id: pea, trays: 3, sown_on: day(-5) }), 201).id
+  await oneOff(cafe, 4)
+  await oneOff(cafe, 12) // sow before leaving
+  await oneOff(shop, 12) // same crop and day, different customer
+  await oneOff(shop, 13) // sow on the first day away
+  await oneOff(cafe, 20) // sow on the first day back
+
+  const plan = { first_day: day(5), last_day: day(11), delivering: false, unattended: true, sowing: false, harvesting: false }
+  const preview = ok(await call(u, 'POST', '/api/breaks/preview', plan))
+  assert.deepEqual(preview.at_risk.map((t) => t.planting_id), [atRisk])
+  assert.ok(!preview.at_risk.some((t) => t.planting_id === ready))
+  assert.deepEqual(preview.cannot_grow.map((d) => [d.customer_name, d.date, d.crop_names]), [
+    ['Cafe', day(12), ['Test break-pea']], ['Shop', day(12), ['Test break-pea']], ['Shop', day(13), ['Test break-pea']],
+  ])
+  assert.deepEqual(preview.first_harvest.map((h) => [h.crop_id, h.date]), [[pea, day(19)]])
+  assert.deepEqual(ok(await call(u, 'GET', '/api/breaks')).items, [])
+
+  const saved = ok(await call(u, 'POST', '/api/breaks', plan), 201)
+  assert.deepEqual(saved.cannot_grow, preview.cannot_grow)
+  const [b] = ok(await call(u, 'GET', '/api/breaks')).items
+  assert.deepEqual([b.unattended, b.sowing, b.harvesting, b.delivering], [true, true, true, false])
+  assert.deepEqual(b.cannot_grow, preview.cannot_grow)
+  const forecast = ok(await call(u, 'GET', `/api/forecast?from=${today}&to=${day(24)}`))
+  assert.deepEqual(forecast.cannot_grow, [
+    { crop_id: pea, crop_name: 'Test break-pea', sow_by: day(4), deliveries: [day(12)] },
+    { crop_id: pea, crop_name: 'Test break-pea', sow_by: day(5), deliveries: [day(13)] },
+  ])
+  assert.deepEqual(forecast.items.map((i) => i.deliveries.map((d) => d.date)), [[day(4)], [day(20)]])
+  assert.equal(forecast.items[1].trays_to_sow, 2)
+
+  // Even a batch that would have opened after the break is held back from automatic harvest.
+  await as(u).q('update plantings set sown_on = sown_on - 12 where user_id = $1 and id = $2', [u.id, atRisk])
+  await as(u).q('update breaks set first_day = first_day - 18, last_day = last_day - 18 where user_id = $1', [u.id])
+  const after = ok(await call(u, 'GET', '/api/plantings')).plantings.find((p) => p.id === atRisk)
+  assert.equal(after.held_from, day(-13))
+  assert.equal(after.trays_remaining, 3)
+})
+
+test('a standing delivery beyond made orders can be affected; only real shortages warn on Today', async () => {
+  const { u, cust, weekly, oneOff, orders } = await farm('unattended-standing')
+  const cafe = await cust('Cafe')
+  await weekly(cafe, 36)
+  assert.ok(!(await orders()).some((o) => o.delivery_date === day(36)))
+  const distant = ok(await call(u, 'POST', '/api/breaks/preview', { first_day: day(28), last_day: day(34), unattended: true }))
+  assert.ok(distant.cannot_grow.some((d) => d.customer_name === 'Cafe' && d.date === day(36)))
+
+  const shop = await cust('Shop')
+  await oneOff(shop, 2)
+  await oneOff(shop, 6)
+  const forecast = async () => ok(await call(u, 'GET', `/api/forecast?from=${today}&to=${day(20)}`))
+  assert.ok((await forecast()).uncovered.some((i) => i.deliveries.includes(day(6))))
+  ok(await call(u, 'POST', '/api/breaks', { first_day: day(3), last_day: day(5), unattended: true, delivering: false }), 201)
+  const dates = (await forecast()).uncovered.flatMap((i) => i.deliveries)
+  assert.ok(dates.includes(day(2)))
+  assert.ok(!dates.includes(day(6)))
+})
+
+test('deliveries can stay closed after the farm is back, and customers cannot have unattended breaks', async () => {
+  const { u, cust, weekly, going } = await farm('unattended-extend')
+  const cafe = await cust('Cafe')
+  await weekly(cafe, 12)
+  const plan = { first_day: day(5), last_day: day(11), unattended: true, deliveries_start_again: day(14) }
+  const preview = ok(await call(u, 'POST', '/api/breaks/preview', plan))
+  assert.ok(preview.dropped.some((d) => d.date === day(12)))
+  assert.ok((await going(cafe)).includes(day(12)))
+  ok(await call(u, 'POST', '/api/breaks', plan), 201)
+  const [empty, deliveries] = ok(await call(u, 'GET', '/api/breaks')).items
+  assert.equal(empty.unattended, true)
+  assert.deepEqual([deliveries.first_day, deliveries.last_day, deliveries.delivering, deliveries.unattended, deliveries.sowing, deliveries.harvesting],
+    [day(12), day(13), true, false, false, false])
+  assert.ok(!(await going(cafe)).includes(day(12)))
+  assert.ok((await going(cafe)).includes(day(19)))
+
+  ok(await call(u, 'POST', '/api/breaks', { ...plan, customer_id: cafe }), 201)
+  const b = ok(await call(u, 'GET', '/api/breaks')).items.find((b) => b.customer_id === cafe)
+  assert.deepEqual([b.unattended, b.sowing, b.harvesting, b.delivering], [false, false, false, true])
+})

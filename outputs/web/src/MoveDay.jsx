@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useSowPlan } from './actions.jsx'
+import { useClosed } from './Breaks.jsx'
 import { moveOrders, moveWeekday, moveWork, useDayMoves, usualDays } from './days.js'
 import { keys, useResource } from './data.jsx'
 import { Btn, Chips, Seg, Sheet, Switch } from './kit.jsx'
@@ -41,6 +42,7 @@ function Once({ kind, day, onClose }) {
   const picked = list.filter((o) => !off[o.id])
   const froms = kind === 'deliver' ? NONE : usualDays(kind, day, moves, { rows: plan.rows, cutting: cut?.cutting_days })
   const today = isoToday()
+  const closed = useClosed({ sow: 'sowing', harvest: 'harvesting', deliver: 'delivering' }[kind])
   const nothing = kind === 'deliver' ? !picked.length : !froms.length
   const go = async (to) => {
     if (!to || to === day || to < today) return
@@ -58,7 +60,7 @@ function Once({ kind, day, onClose }) {
       {nothing ? <p className="muted">{kind === 'deliver' && list.length ? 'Choose at least one delivery.' : 'Nothing on this day to move.'}</p> : <>
         <p><b>Move to</b></p>
         <div className="chips" role="group" aria-label="Move to">
-          {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => addDays(today, i)).filter((d) => d !== day).map((d) => <button key={d} type="button" title={fmtDay(d)} onClick={() => go(d)}>{dayName(d)}</button>)}
+          {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => addDays(today, i)).filter((d) => d !== day && !closed(d)).map((d) => <button key={d} type="button" title={fmtDay(d)} onClick={() => go(d)}>{dayName(d)}</button>)}
           <label className="chip-date" title="Another day"><span>Other</span><input type="date" aria-label="Another day" min={today} max={kind === 'deliver' ? undefined : addDays(day, 14)} onChange={(e) => go(e.target.value)} /></label>
         </div>
         <p className="muted">{kind === 'deliver' ? 'Only this time. Sowing already done for these orders still counts.' : `Only this time. Your usual ${VERB[kind]} days stay as they are.`}</p>

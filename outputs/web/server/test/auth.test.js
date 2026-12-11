@@ -195,7 +195,10 @@ describe('refresh tokens', () => {
   it('tolerates a concurrent tab inside the grace window without killing the session', async () => {
     const u = await makeUser('grace@example.com')
     const r1 = await call('POST', '/api/auth/refresh', { cookie: u.cookie })
-    assert.equal((await call('POST', '/api/auth/refresh', { cookie: u.cookie })).status, 401)
+    const late = await call('POST', '/api/auth/refresh', { cookie: u.cookie })
+    assert.equal(late.status, 401)
+    assert.equal(late.json.retry, true)
+    assert.ok(!late.cookie, 'the new cookie from the other page is not wiped')
     assert.equal((await call('POST', '/api/auth/refresh', { cookie: r1.cookie })).status, 200)
   })
   it('refuses cross-origin cookie use (CSRF)', async () => {

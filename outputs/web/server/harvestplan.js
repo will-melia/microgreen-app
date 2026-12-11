@@ -2,14 +2,17 @@
 // next cutting day, until the last one of the run (Wednesday, Thursday, Friday: Friday). Used by GET /harvest-plan, GET /plantings (the ready day) and the automatic harvest.
 import { cropFacts, cropNeeds, traysFor } from './needs.js'
 import { loadSettings } from './settings.js'
+import { loadBreaks } from './breaks.js'
 
 import { addDays, isoDow, todayIso } from './dates.js'
 import { loadMoves } from './days.js'
+import { OPEN_G } from './partcuts.js'
 export { addDays, isoDow, todayIso }
 
 /** Trays may be cut this many days before they are fully grown, to make a delivery. */
 export const EARLY_DAYS = 1
 const HOLD_DAYS = 3                        // cutting every day of the week, so there is no last day of a run: trays are kept this long
+const KEEP_LATE = 7                        // a tray is good this long past its last day, for a later order
 const KEEP_MOVED = 7                       // trays are kept past their last day for a delivery moved up to this much later
 
 // ---- the rule (pure: no database, no clock) ------------------------------------------------------------------------
@@ -77,11 +80,14 @@ const total = (rows, f) => rows.reduce((a, r) => a + f(r), 0)
 
 /**
  * The plan for every cutting day from `from` to `to`, each day planned on what the days before it leave.
- *   sowings    [{ planting_id, crop_id, sown_on, opens_on, final_on, left }]   what is on the shelf before `from`
+ *   sowings    [{ planting_id, crop_id, sown_on, opens_on, final_on, left, used }]   what is on the shelf before `from`; used = grams already
+ *              snipped from the opened tray
  *   needs      [{ crop_id, date, grams }], dates = the delivery days            (needs.js)
  *   crops      Map crop_id -> { name, g_per_tray }
- *   harvested  [{ crop_id, planting_id, date, trays, automatic }]               already cut: it counts towards that day's need
+ *   harvested  [{ crop_id, planting_id, date, trays, automatic }]               already cut: it counts towards that day's need (a snip has trays 0 and `grams`)
  *   ahead      cutsAhead()
+ * Trays are part cut when the grams are known: an item says how many trays are finished (`suggested`) and how many grams are snipped from one
+ * that stays (`part_g`). An opened tray stays until its last day, and past it (up to KEEP_LATE days) while a later order can use it.
  * A moved delivery is cut on its own new day, which is then a harvest day too. When nothing fresher will be ready for it, trays that would be on
  * their last day are kept for it instead (`kept` on the item).
  *   passed     these days are over, so say what is still to be written down as cut. A day that already has a harvest of the crop is settled: only
@@ -90,6 +96,7 @@ const total = (rows, f) => rows.reduce((a, r) => a + f(r), 0)
  */
 export function planHarvest({ cut, ahead = 0, moves = NO_MOVES, from, to, sowings, needs = [], dates = [], crops, harvested = [], passed = false }) {
   const left = new Map(sowings.map((s) => [s.planting_id, s.left]))
+  const used = new Map(sowings.map((s) => [s.planting_id, s.used ?? 0]))
   const shelf = group([...sowings].sort((a, b) => a.sown_on.localeCompare(b.sown_on) || a.planting_id - b.planting_id), (s) => s.crop_id)   // oldest first
   const dayOf = (n) => cutDayOf(n, cut, ahead, moves, from)
   const needOn = group(needs, (n) => `${n.crop_id}|${dayOf(n)}`)
@@ -106,45 +113,78 @@ export function planHarvest({ cut, ahead = 0, moves = NO_MOVES, from, to, sowing
     for (const crop_id of ids) {
       const wants = needOn.get(`${crop_id}|${d}`) ?? [], done = cutOn.get(`${crop_id}|${d}`) ?? []
       // a sowing that was ready while you were closed is never written down by itself: it waits until you say what happened
-      const open = (shelf.get(crop_id) ?? []).filter((s) => s.opens_on <= d && trays(s) > 0 && !(passed && s.held_from && d >= s.held_from))
+      const open = (shelf.get(crop_id) ?? []).filter((s) => s.opens_on <= d && trays(s) > 0
+        && !(s.unattended_from && d >= s.unattended_from) && !(passed && s.held_from && d >= s.held_from))
       if (!open.length && !wants.length) continue
       const crop = crops.get(crop_id), g = crop?.g_per_tray ?? null
-      const grams = total(wants, (n) => n.grams), already = total(done, (h) => h.trays)
+      const grams = total(wants, (n) => n.grams), already = total(done, (h) => h.trays), snipped = total(done, (h) => h.grams ?? 0)
       const needed = !grams ? 0 : g ? traysFor(grams, g) : null
       const settled = passed && done.length > 0
       const due = open.filter((s) => s.final_on <= d && !(passed && done.some((h) => !h.automatic && h.planting_id === s.planting_id)))
-      const toMeet = settled ? 0 : needed == null ? (passed ? 0 : Infinity) : Math.max(0, needed - already)
+      let want = settled || !g ? 0 : Math.max(0, grams - already * g - snipped)             // grams still to find today
+      const toMeet = settled ? 0 : needed == null ? (passed ? 0 : Infinity) : g && want > 1e-6 ? traysFor(want, g) : 0
       const available = total(open, trays)
+      // an order after today that trays of this sowing would still be good for
+      const wantedLater = (s) => needs.some((n) => { if (n.crop_id !== crop_id) return false; const on = dayOf(n); return on > d && on <= addDays(s.final_on, KEEP_LATE) })
       // deliveries moved from this harvest (or an earlier one) to a later day: keep what fresher trays will not be ready for in time
       const later = g ? moved.filter((n) => n.crop_id === crop_id && n.was_cut <= d && n.on > d && n.on <= addDays(d, KEEP_MOVED)) : []
       const dueTrays = total(due, trays)
-      let kept = 0
+      let kept = 0, hold = 0                  // trays held back; grams still to hold back
       if (later.length && dueTrays) {
         const last = later.map((n) => n.on).sort().at(-1)
         const fresh = (shelf.get(crop_id) ?? []).filter((s) => s.final_on > d)
-        const perDay = (list) => [...group(list, dayOf)].sort((a, b) => a[0].localeCompare(b[0])).map(([on, ns]) => [on, traysFor(total(ns, (n) => n.grams), g)])
+        const perDay = (list) => [...group(list, dayOf)].sort((a, b) => a[0].localeCompare(b[0])).map(([on, ns]) => [on, total(ns, (n) => n.grams)])
         const movedDays = new Set(later.map((n) => n.on))
-        let wanted = 0, short = 0               // how far fresh trays are behind by a moved delivery's day, counting the orders before it
+        let wanted = 0                          // hold = how far fresh trays are behind by a moved delivery's day, counting the orders before it
         for (const [on, n] of perDay(needs.filter((x) => x.crop_id === crop_id && dayOf(x) > d && dayOf(x) <= last))) {
           wanted += n
-          if (movedDays.has(on)) short = Math.max(short, wanted - total(fresh.filter((s) => s.opens_on <= on), trays))
+          if (movedDays.has(on)) hold = Math.max(hold, wanted - total(fresh.filter((s) => s.opens_on <= on), trays) * g)
         }
-        kept = Math.max(0, Math.min(dueTrays - toMeet, short))                 // today's own orders come first
       }
-      const suggested = Math.min(available, Math.max(dueTrays - kept, toMeet))
-      let take = suggested
-      const pool = settled ? due : open                                                            // oldest first, so the ones on their last day go first
-      const parts = open.map((s) => {
-        const n = pool.includes(s) ? Math.min(take, trays(s)) : 0
-        take -= n
-        return { planting_id: s.planting_id, sown_on: s.sown_on, trays: n, available: trays(s), opens_on: s.opens_on, final_on: s.final_on }
-      })
-      // nobody knows how many of these will really be used, so the next day can still count on all but the ones on their last day
-      for (const p of parts) if (needed != null || p.final_on <= d) left.set(p.planting_id, p.available - p.trays)
+      // grams known: take what the orders want, oldest sowing first, leaving an opened tray where it can still be used
+      const parts = []
+      if (g) {
+        for (const s of open) {
+          const n = trays(s), u = used.get(s.planting_id)
+          const take = Math.min(want, Math.max(0, n * g - u))
+          want -= take
+          let whole = Math.min(n, Math.floor((u + take) / g + 1e-9))               // trays finished by the orders
+          let rest = Math.max(0, u + take - whole * g)                               // gone from the tray that is left opened
+          let part_g = rest > 1e-9 ? Math.min(take, rest) : 0
+          const isDue = due.includes(s)
+          // nothing else will use it: finished with today's order, or (nothing taken today) left to be listed as spare on its last day
+          if (rest > 1e-9 && whole < n && !(s.final_on > d || wantedLater(s))) { if (take > 0) whole += 1; rest = 0; part_g = 0 }
+          const opened = rest > 1e-9 && whole < n
+          let extra = 0
+          if (isDue) {                                                              // on their last day, whatever is not being kept goes too
+            const spare = n - whole - (opened ? 1 : 0)
+            if (opened && hold > 1e-6) { kept += 1; hold -= g - rest }               // what is left of the opened tray counts first
+            const keep = hold > 1e-6 ? Math.min(spare, traysFor(hold, g)) : 0         // today's own orders have had theirs
+            kept += keep
+            hold -= keep * g
+            extra = spare - keep
+          }
+          parts.push({ planting_id: s.planting_id, sown_on: s.sown_on, trays: whole + extra, extra, part_g: part_g > 0 ? Math.max(1, Math.round(part_g)) : 0, available: n, opens_on: s.opens_on, final_on: s.final_on })
+          left.set(s.planting_id, n - whole - extra)
+          used.set(s.planting_id, opened ? rest : 0)
+        }
+      } else {
+        const suggested = Math.min(available, Math.max(dueTrays, toMeet))
+        let take = suggested
+        const pool = settled ? due : open                                          // oldest first, so the ones on their last day go first
+        for (const s of open) {
+          const n = pool.includes(s) ? Math.min(take, trays(s)) : 0
+          take -= n
+          parts.push({ planting_id: s.planting_id, sown_on: s.sown_on, trays: n, extra: 0, part_g: 0, available: trays(s), opens_on: s.opens_on, final_on: s.final_on })
+        }
+        // nobody knows how many of these will really be used, so the next day can still count on all but the ones on their last day
+        for (const p of parts) if (needed != null || p.final_on <= d) left.set(p.planting_id, p.available - p.trays)
+      }
+      const suggested = total(parts, (p) => p.trays)
       items.push({
-        crop_id, crop_name: crop?.name ?? `crop ${crop_id}`, needed, grams_needed: grams, g_per_tray: g, harvested: already, suggested, available,
-        spare: needed == null ? 0 : Math.max(0, suggested - Math.max(0, needed - already)), short: needed == null ? 0 : Math.max(0, toMeet - suggested),
-        last_day: dueTrays > kept, kept, kept_for: kept ? [...new Set(later.map((n) => n.date))].sort() : [], deliveries: wants.map((n) => n.date).sort(), parts,
+        crop_id, crop_name: crop?.name ?? `crop ${crop_id}`, needed, grams_needed: grams, g_per_tray: g, harvested: already, snipped_g: snipped, suggested, available,
+        spare: needed == null ? 0 : total(parts, (p) => p.extra), short: g && want > 1e-6 ? traysFor(want, g) : 0, part_g: Math.round(total(parts, (p) => p.part_g) * 10) / 10,
+        last_day: dueTrays > kept, kept, kept_for: kept ? [...new Set(later.map((n) => n.date))].sort() : [], deliveries: wants.map((n) => n.date).sort(), parts: parts.map(({ extra, ...p }) => p),
       })
     }
     days.push({ date: d, deliveries: served.get(d) ?? [], items: items.sort((a, b) => a.crop_name.localeCompare(b.crop_name)) })
@@ -157,16 +197,37 @@ export function planHarvest({ cut, ahead = 0, moves = NO_MOVES, from, to, sowing
 export async function onTheShelf(db, userId, ids = null) {
   const { rows } = await db.query(
     `select p.id as planting_id, p.crop_id, c.name as crop_name, p.sown_on::text as sown_on, (p.sown_on + g.days_to_harvest::int)::text as expected_harvest_on, p.auto_harvest, p.held_from::text as held_from,
-            (p.trays - coalesce(h.t, 0) - coalesce(x.t, 0))::int as left, u.harvest_days, u.delivery_days
+            (p.trays - coalesce(h.t, 0) - coalesce(x.t, 0))::int as left, coalesce(o.g, 0) as used, u.harvest_days, u.delivery_days
        from plantings p
        join crops c on c.id = p.crop_id
        join planting_guide g on g.crop_id = p.crop_id and g.user_id = p.user_id and g.days_to_harvest is not null
        left join user_settings u on u.user_id = p.user_id
        left join (select planting_id, sum(trays) as t from harvests where user_id = $1 group by 1) h on h.planting_id = p.id
        left join (select planting_id, sum(trays) as t from discards where user_id = $1 group by 1) x on x.planting_id = p.id
+       left join (${OPEN_G}) o on o.planting_id = p.id
       where p.user_id = $1 and p.trays - coalesce(h.t, 0) - coalesce(x.t, 0) > 0 and ($2::bigint[] is null or p.id = any($2::bigint[]))`, [userId, ids])
   const settings = rows[0] ?? {}, cut = cuttingDays(settings), moves = await loadMoves(db, userId, 'harvest')
-  return { cut, ahead: cutsAhead(settings), moves, sowings: rows.map((s) => ({ ...s, ...cutWindow(s.sown_on, s.expected_harvest_on, cut, moves) })) }
+  const unattended = rows.length ? (await loadBreaks(db, userId)).filter((b) => b.unattended) : []
+  const sowings = rows.map((s) => {
+    const window = cutWindow(s.sown_on, s.expected_harvest_on, cut, moves)
+    // The plan can still cut these before the break. Any trays left when it starts cannot be used later.
+    const hit = unattended.find((b) => s.sown_on <= b.last_day)
+    return { ...s, ...window, unattended_from: hit?.first_day }
+  })
+  return { cut, ahead: cutsAhead(settings), moves, sowings }
+}
+
+/** What is written down as cut between two days: harvests, and snips (trays 0). */
+export async function cutBetween(db, userId, from, to) {
+  const { rows } = await db.query(
+    `select p.crop_id, h.planting_id, h.harvested_on::text as date, h.trays, 0::float8 as grams, h.automatic
+       from harvests h join plantings p on p.id = h.planting_id and p.user_id = h.user_id
+      where h.user_id = $1 and h.harvested_on between $2::date and $3::date
+     union all
+     select p.crop_id, s.planting_id, s.cut_on::text, 0, s.grams::float8, s.automatic
+       from part_cuts s join plantings p on p.id = s.planting_id and p.user_id = s.user_id
+      where s.user_id = $1 and s.cut_on between $2::date and $3::date`, [userId, from, to])
+  return rows
 }
 
 /** planHarvest() with the orders and harvests it needs looked up. */
@@ -175,10 +236,7 @@ export async function planFor(db, userId, { cut, ahead, moves = NO_MOVES, sowing
   if (passed && !cut.length) return planHarvest({ cut, moves, sowings, from, to, crops, passed })         // everything goes on the day it was grown: nothing to look up
   // a delivery can be cut days before it goes out, so look a week past the last day
   const { needs, dates } = await cropNeeds(db, userId, from, addDays(to, (cut.length ? 7 : 0) + (moves.size ? 7 : 0)), crops)
-  const { rows: harvested } = await db.query(
-    `select p.crop_id, h.planting_id, h.harvested_on::text as date, h.trays, h.automatic
-       from harvests h join plantings p on p.id = h.planting_id and p.user_id = h.user_id
-      where h.user_id = $1 and h.harvested_on between $2::date and $3::date`, [userId, from, to])
+  const harvested = await cutBetween(db, userId, from, to)
   return planHarvest({ cut, ahead, moves, sowings, from, to, needs, dates, crops, harvested, passed })
 }
 

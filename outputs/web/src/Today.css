@@ -34,7 +34,8 @@
 .lane > header { display: flex; align-items: center; gap: 10px; background: var(--t); padding: 9px 10px 9px 12px; min-height: 56px; color: var(--c); }
 .lane-i { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; background: var(--c); color: #fff; flex: none; }
 .lane h2 { font-size: 18px; }
-.lane-n { font: 500 14px var(--mono); letter-spacing: -.03em; white-space: nowrap; }
+.lane-t { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; flex: 1; min-width: 0; }
+.lane-n { font: 500 14px var(--mono); letter-spacing: -.03em; }
 .lane-do { margin-left: auto; display: flex; gap: 6px; }
 .lane .rows { padding: 2px 12px; }
 .lane .rows > li { padding: 8px 0; gap: 10px; min-height: 64px; }
@@ -48,9 +49,9 @@
 .lane-add:hover { text-decoration: underline; text-underline-offset: 3px; }
 .lane-add .i { width: 17px; height: 17px; }
 .weigh { display: grid; gap: 4px; } .weigh select { width: 72px; min-height: 30px; padding: 0 16px 0 6px; font-size: 12.5px; background-position: right 2px center; background-size: 14px; }
-.weigh input { width: 72px; min-height: 42px; text-align: center; padding: 0 4px; font-family: var(--mono); }
+.weigh small { font-size: 11.5px; color: var(--soft); text-align: center; line-height: 1.2; } .weigh input { width: 72px; min-height: 42px; text-align: center; padding: 0 4px; font-family: var(--mono); }
 /* a crop to harvest: the number, the weight and the tick go under the name when there is no room beside it */
-.lane .rows > li.cut { flex-wrap: wrap; gap: 8px 10px; } .cut .rowhit { flex: 1 1 170px; } .cut-do { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.lane .rows > li.cut { flex-wrap: wrap; gap: 8px 10px; } .cut .rowhit { flex: 1 1 170px; } .cut-do { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-left: auto; } .cut-end { display: flex; align-items: center; gap: 8px; }
 .lane-more { border-top: 1px solid var(--line); padding: 4px 12px 8px; } .lane-more .rows { padding: 0; } .lane-more .more > div { padding-top: 0; } .lane-more summary { color: var(--c); font-size: 14px; }
 .lane-short { display: flex; gap: 8px; padding: 8px 0; color: var(--warn); font-size: 14px; } .lane-short .i { width: 19px; height: 19px; }
 .lane > footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; }
@@ -64,7 +65,7 @@
   .lane.quiet > header { background: none; } .lane.quiet { display: flex; align-items: center; } .lane.quiet .lane-none { padding: 0; flex: 1; } .lane.quiet > footer { flex: none; } .lane.quiet .lane-add { padding: 10px 12px; font-size: 0; } .lane.quiet .lane-add .i { width: 22px; height: 22px; } .lane.quiet a.lane-add { font-size: 12.5px; }
 }
 /* a crop to sow: the number and tick stay on the name's line; its links, and the boxes for doing some differently, go underneath */
-.lane .rows > li.sowrow { flex-wrap: wrap; row-gap: 4px; } .sowrow > .grow { flex: 1 1 90px; }
+.lane .rows > li.sowrow { flex-wrap: wrap; row-gap: 4px; } .sowrow > .grow { flex: 1 1 170px; display: grid; justify-items: start; gap: 2px; }
 .sow-links { display: flex; flex-wrap: wrap; gap: 2px 14px; width: 100%; } .sow-links button { display: inline-flex; align-items: center; gap: 4px; min-height: 30px; background: none; border: 0; padding: 0; color: var(--soft); font-weight: 650; font-size: 13px; }
 .sow-links button:hover { color: var(--c); } .sow-links .i { width: 15px; height: 15px; } .sow-links [aria-expanded="true"] { color: var(--c); } .sow-links [aria-expanded="true"] .i { transform: rotate(180deg); } .sow-links .was { margin-left: auto; }
 .sow-plan { width: 100%; font-size: 13px; font-weight: 650; color: var(--c); }
@@ -73,4 +74,12 @@
 .lane .rows.lane-left > li { min-height: 40px; padding: 4px 0; font-size: 13.5px; color: var(--soft); }
 @media print { .strip, .past-note, .hints, .sow-links { display: none; } }
 .sow-more { display: grid; gap: 6px; } .sow-more > .textlink { justify-self: start; text-align: left; display: inline-flex; align-items: center; gap: 4px; min-height: 36px; }
-.lane .rows > li.drop { flex-wrap: wrap; row-gap: 2px; } .lane .rows > li.drop > .rowhit { flex: 1 1 0; min-width: 0; } .hand-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lane .rows > li.drop { flex-wrap: wrap; row-gap: 2px; } .lane .rows > li.drop > .rowhit { flex: 1 1 0; min-width: 0; } .lane .rows > li.drop small { -webkit-line-clamp: 3; } .hand-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+.weigh.snip { display: inline-flex; align-items: center; gap: 5px; font-size: 13.5px; font-weight: 700; } .weigh.snip input { width: 70px; }
+.lane .rows > li.cut > .rowhit { flex-basis: 100%; }
+/* which batch: under each harvest row, in the shortages and in the list of every batch */
+.lane .from { display: block; font-size: 13.5px; font-weight: 600; margin-top: 2px; } .lane .from i { font-style: normal; color: var(--warn); }
+.batches { list-style: none; margin: 0; padding: 0; } .batches button { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; width: 100%; text-align: left; background: none; border: 0; padding: 6px 0; font: inherit; font-size: 13.5px; color: var(--ink); cursor: pointer; }
+.batches em { font-style: normal; font-weight: 700; margin-left: auto; } .batches em.ready { color: var(--sage); } .batches em.wait { color: var(--warn); } .batches em.gone { color: var(--soft); } .batches small { flex-basis: 100%; color: var(--soft); }
+.batch-crop { border-top: 1px solid var(--line); padding: 8px 0 2px; } .lane-gap { padding-bottom: 4px; } .lane-gap .lane-short { padding-bottom: 0; } .lane-gap .batches { padding-left: 27px; }

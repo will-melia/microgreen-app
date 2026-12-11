@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { as, call, mkCatalogueCrop, mkUser, setup, teardown } from './helpers.js'
-import { cutParts, forOrders, plannedTray } from '../../src/planned.js'
+import { tagger } from '../../src/tags.js'
+import { batchState, batchesOn, cutParts, forOrders, plannedTray } from '../../src/planned.js'
 
 const { addDays, todayIso } = await import('../dates.js')
 const day = (n) => addDays(todayIso(), n)
@@ -103,4 +104,42 @@ test('a loss to check is listed with its question until somebody answers, and th
   assert.deepEqual([(await one()).check_note, (await one()).checked_on], ['The sheet still shows them', null])
   ok(await call(u, 'POST', `/api/discards/${loss}/checked`, {}))
   assert.deepEqual([(await one()).trays, (await one()).checked_on], [3, day(0)])
+})
+
+test('each batch says whether it is ready on the day, and what has gone by then', () => {
+  const row = (sown, due, opens_on, planned) => ({ crop_id: 1, sown, due, planned, trays_remaining: 1, parts: [{ opens_on }] })
+  const shelf = [
+    row('2026-12-01', '2026-12-19', '2026-12-18', []),
+    row('2026-11-23', '2026-12-11', '2026-12-10', [{ day: '2026-12-11', trays: 1 }]),
+  ]
+  const say = (day) => batchesOn(shelf, 1, day).map((b) => batchState(b, day, '2026-12-11'))
+  assert.deepEqual(say('2026-12-11').map((s) => s.label), ['Ready today', 'Not ready until Sat 19 Dec'])
+  assert.deepEqual(say('2026-12-17').map((s) => s.tone), ['gone', 'wait'])
+  assert.equal(say('2026-12-18')[1].label, 'Can cut early, ready Sat 19 Dec')
+})
+
+test('a batch is tagged for the week it is ready; a second sowing of a crop for that week gets its own colour', () => {
+  const sowings = [{ crop_id: 1, sown: '2026-12-01', due: '2026-12-14' }, { crop_id: 1, sown: '2026-12-04', due: '2026-12-17' }]
+  const tag = tagger(sowings)
+  assert.equal(tag(1, '2026-12-01', '2026-12-14').colour, 'Yellow')
+  assert.equal(tag(1, '2026-12-04', '2026-12-17').colour, 'Purple')
+  assert.equal(tag(2, '2026-12-04', '2026-12-17').colour, 'Yellow')        // another crop, one sowing that week
+  assert.equal(tag(2, '2026-12-11', '2026-12-21').words, '21–27 Dec')
+})
+
+test('tag colours work by themselves: a colour a week, a second one for a second planting of a crop, and a new tray joins in', () => {
+  // one batch of each crop a week, ready on Thursdays: the week sets the colour, whatever the crop
+  const weeks = ['2026-12-10', '2026-12-17', '2026-12-24', '2026-12-31', '2027-01-07', '2027-01-14', '2027-01-21']
+  const sowings = weeks.flatMap((due, i) => [1, 2].map((crop_id) => ({ crop_id, sown: addDays(due, -16), due })))
+  const tag = tagger(sowings)
+  assert.deepEqual(weeks.map((due) => tag(1, addDays(due, -16), due).colour), ['Orange', 'Yellow', 'Green', 'Blue', 'Pink', 'Orange', 'Yellow'])      // five colours, round and round
+  assert.deepEqual(weeks.map((due) => tag(2, addDays(due, -16), due).colour), weeks.map((due) => tag(1, addDays(due, -16), due).colour))
+  // a second batch of one crop for the same week, sown on a different day: the later one gets a second colour, the other crop is untouched
+  const more = [...sowings, { crop_id: 1, sown: '2026-12-04', due: '2026-12-17' }]
+  const again = tagger(more)
+  assert.equal(again(1, '2026-12-01', '2026-12-17').colour, 'Yellow')
+  assert.equal(again(1, '2026-12-04', '2026-12-17').colour, 'Purple')
+  assert.equal(again(2, '2026-12-01', '2026-12-17').colour, 'Yellow')
+  // a tray sown a day after the first is the same sowing, so the same colour
+  assert.equal(tagger([...sowings, { crop_id: 1, sown: '2026-12-02', due: '2026-12-17' }])(1, '2026-12-02', '2026-12-17').colour, 'Yellow')
 })

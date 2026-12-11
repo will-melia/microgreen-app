@@ -1,3 +1,4 @@
+import { shortName } from './art/art.jsx'
 import { Link, useParams } from 'react-router-dom'
 import { useSoldProducts } from './actions.jsx'
 import Icon from './art/icons.jsx'
@@ -45,7 +46,7 @@ export default function Paper({ kind }) {
     to: [o.customer_name, ...[c?.contact_name, c?.address_line1, c?.town, c?.postcode].filter(Boolean)],
     columns: [...(short ? ['Ordered'] : []), short ? 'Delivered' : 'Qty', ...(anyBack ? ['Returned'] : []), 'Price', 'Amount'],
     rows: o.lines.map((l) => ({
-      name: l.name, sub: inside(l)?.crops.length > 1 ? inside(l).crops.map((x) => x.crop_name).join(', ') : '',
+      name: l.name, sub: inside(l)?.crops.length > 1 ? inside(l).crops.map((x) => shortName(x.crop_name)).join(', ') : '',
       cells: [...(short ? [num(l.qty_ordered)] : []), num(qty(l)), ...(anyBack ? [String(l.qty_returned || '')] : []), money(l.unit_price), money(l.line_total)],
     })),
     totals: [...(o.delivery_charge > 0 ? [['Delivery', money(o.delivery_charge)]] : []), ['Total', money(o.total), true],
@@ -67,12 +68,12 @@ export default function Paper({ kind }) {
         {invoice ? <Link className="btn" to={`/orders/${id}/delivery-note`}><Icon name="note" /><span>Delivery note</span></Link> : !bad && o.invoice_ref && <Link className="btn" to={`/orders/${id}/invoice`}><Icon name="invoice" /><span>Invoice</span></Link>}
         <Btn kind={ready || (invoice && !bad && !o.invoice_ref) ? undefined : 'primary'} icon="print" onClick={() => window.print()}>Print</Btn>
         {ready && mail && <a className="btn" href={mail} onClick={save}><Icon name="mail" /><span>Email</span></a>}
-        {canShare && <Btn icon="link" onClick={share}>Share PDF</Btn>}
-        {ready && <Btn kind="primary" icon="invoice" onClick={save}>Download PDF</Btn>}
+        {canShare && <Btn icon="link" onClick={share}>Share</Btn>}
+        {ready && <Btn kind="primary" icon="invoice" onClick={save}>PDF</Btn>}
         {invoice && !bad && !o.invoice_ref && <Btn kind="primary" icon="invoice" onClick={() => tryTo(() => write(`/api/orders/${o.id}/invoice`, {}, CHANGES.orders))}>Give it a number</Btn>}
       </div>
       {ready && <p className="say noprint mb"><Icon name="mail" /><span>{mail ? <>This app cannot attach files to an email. <b>Email</b> downloads <b>{fileName}</b> and opens a message to {c.email}: attach that file, then send it yourself.</>
-        : <>There is no email address for {o.customer_name}. <b>Download PDF</b> gives you {fileName} to attach.</>} Nothing is sent from here.</span></p>}
+        : <>There is no email address for {o.customer_name}. <b>PDF</b> gives you {fileName} to attach.</>} Nothing is sent from here.</span></p>}
       {invoice && !farm?.addressLine1 && <p className="say warn noprint mb">Your address is missing.<Link to="/setup">Add it</Link></p>}
       {invoice && s && !s.payment_details && <p className="say warn noprint mb">There is nothing here about how to pay you.<Link to="/setup">Add it</Link></p>}
       {invoice && bad && <p className="say warn noprint mb">This order is {o.status !== 'draft' ? 'cancelled' : o.is_estimate ? 'an estimate nobody has confirmed' : 'waiting for a price'}, so it has no invoice.</p>}
@@ -105,7 +106,7 @@ export default function Paper({ kind }) {
             return (
               <tr key={l.id}>
                 <td><b>{l.name}</b>
-                  {p && (invoice ? p.crops.length > 1 : p.crops.length > 0) && <div className="paper-sub">{p.crops.map((x) => (invoice ? x.crop_name : `${x.crop_name} ${num(x.grams, 1)} g`)).join(', ')}</div>}
+                  {p && (invoice ? p.crops.length > 1 : p.crops.length > 0) && <div className="paper-sub">{p.crops.map((x) => (invoice ? shortName(x.crop_name) : `${shortName(x.crop_name)} ${num(x.grams, 1)} g`)).join(', ')}</div>}
                   {!invoice && p?.allergens?.length > 0 && <div className="paper-sub">Contains: <b>{p.allergens.join(', ')}</b></div>}
                 </td>
                 {short && <td className="r">{num(l.qty_ordered)}</td>}

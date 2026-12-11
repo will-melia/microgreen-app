@@ -1,4 +1,5 @@
 /* One stylesheet for the whole app. Colour means something here: green = sow, ochre = harvest, blue = deliver, plum = get paid. */
+.wtag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 800; line-height: 1.5; white-space: nowrap; }
 :root {
   --paper: #f7f5f0; --card: #fff; --ink: #2b322b; --soft: #626a5f; --line: #e5e1d6; --line-2: #d3cfc1;
   --forest: #405247; --deep: #2e3c34; --sage: #708060; --acid: #cbd6a7; --acid-2: #eaf0d9;
@@ -58,6 +59,7 @@ button:disabled { cursor: default; opacity: .5; }
 .head > div:first-child { margin-right: auto; } .only-s { display: none; }
 .head p { color: var(--soft); margin-top: 3px; }
 .head-do { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+@media (min-width: 761px) { .head-do > .btn { order: -1; } .head { align-items: flex-start; } .head-do { align-items: flex-start; } }   /* buttons go left of the tabs, so the tabs stay put from page to page */
 .tabs { display: flex; gap: 4px; padding: 4px; background: #ebe8de; border-radius: 14px; overflow-x: auto; scrollbar-width: none; max-width: 100%; }
 .tabs a { display: flex; align-items: center; gap: 7px; padding: 8px 14px; border-radius: 10px; color: var(--soft); font-weight: 650; text-decoration: none; white-space: nowrap; }
 .tabs a .i { width: 19px; height: 19px; }
@@ -329,4 +331,8 @@ input[type=number] { appearance: textfield; -moz-appearance: textfield; } input[
 /* ---- ticking the invoices that were paid ---- */
 .pick-paid { padding-block: 4px; } .pick-paid > li { padding: 0; } .pick-paid label { cursor: pointer; min-height: 56px; padding: 6px 0; }
 .pick-paid input { width: 22px; height: 22px; flex: none; margin: 0; accent-color: var(--money); cursor: pointer; }
-.effects { display: grid; gap: 12px; } .effects .decide { flex-wrap: wrap; row-gap: 6px; } .effects .decide > .grow { flex: 1 1 140px; } .held ul { margin-top: 6px; }
+.effects { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; overflow-wrap: anywhere; } .effects .decide { flex-wrap: wrap; row-gap: 6px; } .effects .decide > .grow { flex: 1 1 140px; } .held ul { margin-top: 6px; }
+.rows.tight > li { padding: 5px 0; min-height: 0; font-size: 14px; }
+@media (max-width: 390px) { .break-dates { grid-template-columns: minmax(0, 1fr); } }
+
+.block { display: block; }

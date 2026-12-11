@@ -238,7 +238,7 @@ test('the API: the plan, ready days, harvesting what it says from several sowing
   const [i] = p.days[0].items
   assert.deepEqual([i.crop_id, i.crop_name, i.needed, i.g_per_tray, i.harvested, i.suggested, i.available, i.spare, i.short, i.last_day], [pea, 'Plan Pea', 5, 100, 0, 9, 9, 4, 0, true])
   close(i.grams_needed, 500)
-  assert.deepEqual(i.parts, [{ planting_id: a, sown_on: day(-11), trays: 3, available: 3, opens_on: day(0), final_on: day(0) }, { planting_id: b, sown_on: day(-10), trays: 6, available: 6, opens_on: day(0), final_on: day(0) }])
+  assert.deepEqual(i.parts, [{ planting_id: a, sown_on: day(-11), trays: 3, part_g: 0, available: 3, opens_on: day(0), final_on: day(0) }, { planting_id: b, sown_on: day(-10), trays: 6, part_g: 0, available: 6, opens_on: day(0), final_on: day(0) }])
   const row = await f.left(b)
   assert.deepEqual([row.opens_on, row.final_on, row.sown_text], [day(0), day(0), undefined])
   assert.deepEqual(ok(await call(f.u, 'GET', '/api/reminders')).harvest.map((h) => [h.planting_id, h.opens_on, h.trays_remaining, h.overdue]), [[a, day(0), 3, false], [b, day(0), 6, false]])
@@ -320,4 +320,56 @@ test('the harvest plan turns grams into trays with est_yield_g_per_tray until a 
   ok(await f.cut(a, 0, 1, { yield_g: 500 }), 201)
   i = await item()
   assert.deepEqual([i.g_per_tray, i.needed, i.harvested], [500, 1, 1])
+})
+
+test('a few grams are snipped and the tray stays, past its last day too while a later order can use it', () => {
+  const cut = [3, 4, 5]
+  const sowings = [sown('2026-12-01', 1, cut)]
+  const needs = [{ crop_id: PEA, date: '2026-12-11', grams: 5 }, { crop_id: PEA, date: '2026-12-17', grams: 30 }]
+  const days = planHarvest({ cut, from: '2026-12-11', to: '2026-12-18', sowings, needs, crops: new Map([[PEA, { name: 'Pea', g_per_tray: 100 }]]) })
+  const on = (d) => days.find((x) => x.date === d).items[0]
+  assert.deepEqual([on('2026-12-11').suggested, on('2026-12-11').part_g, on('2026-12-11').short], [0, 5, 0])
+  assert.deepEqual([on('2026-12-17').suggested, on('2026-12-17').part_g, on('2026-12-17').short], [1, 0, 0])       // nothing after it: the rest goes
+})
+
+test('a snip is saved, counts as cut, goes into the weight of the tray when it is finished, and Undo takes it back', async () => {
+  const f = await farm('hp-snip', [0])
+  const a = await f.sow(-10, 2)
+  const key = 'snip-test-0000001'
+  ok(await call(f.u, 'POST', '/api/trays/outcome', { key, planting_ids: [a], snips: [{ planting_id: a, grams: 30 }] }), 201)
+  assert.deepEqual([(await f.left(a)).trays_remaining, (await f.left(a)).snipped_g], [2, 30])
+  ok(await call(f.u, 'POST', '/api/undo', { key }))
+  assert.equal((await f.left(a)).snipped_g, 0)
+  ok(await call(f.u, 'POST', '/api/trays/outcome', { key: 'snip-test-0000002', planting_ids: [a], snips: [{ planting_id: a, grams: 30 }] }), 201)
+  ok(await call(f.u, 'POST', '/api/harvests', { planting_ids: [a], trays: 1, yield_g: 70 }), 201)
+  assert.equal(Number((await f.rows())[0].yield_g), 100)                       // 30 snipped before and 70 now
+  assert.deepEqual([(await f.left(a)).trays_remaining, (await f.left(a)).snipped_g], [1, 0])
+})
+
+test('automatic: a passed day that only needed part of a tray is written down as a snip, once', async () => {
+  const f = await farm('hp-snip-auto', [-2, 5])
+  const a = await f.sow(-12, 1)
+  ok(await call(f.u, 'POST', '/api/products', { name: 'Pinch', default_price: 1, crops: [{ crop_id: pea, grams: 10 }] }), 201)
+  const pinch = ok(await call(f.u, 'GET', '/api/products')).items.find((p) => p.name === 'Pinch').id
+  for (const k of [-2, 5]) ok(await call(f.u, 'POST', '/api/orders', { customer_id: f.cust, delivery_date: day(k), lines: [{ product_id: pinch, qty_ordered: 1, unit_price: 1 }] }), 201)
+  for (let i = 0; i < 2; i++) assert.equal((await f.left(a)).snipped_g, 10)
+  assert.deepEqual([(await f.left(a)).trays_remaining, await f.log()], [1, []])
+})
+
+test('an opened tray with too little left for a moved delivery keeps another tray back with it', () => {
+  const cut = [3, 4, 5]
+  const sowings = [sown('2026-12-01', 3, cut)]                                   // last day Friday 11
+  const needs = [{ crop_id: PEA, date: '2026-12-11', grams: 20 }, { crop_id: PEA, date: '2026-12-17', was: '2026-12-11', grams: 150 }]
+  const days = planHarvest({ cut, from: '2026-12-11', to: '2026-12-17', sowings, needs, crops: new Map([[PEA, { name: 'Pea', g_per_tray: 100 }]]) })
+  const [first, last] = [days[0].items[0], days.at(-1).items[0]]
+  assert.deepEqual([first.suggested, first.part_g, first.kept], [1, 20, 2])
+  assert.deepEqual([last.short, last.grams_needed], [0, 150])
+})
+
+test('an opened tray on its last day with nothing ordered is spare, not wanted by an order', () => {
+  const cut = [3, 4, 5]
+  const sowings = [{ ...sown('2026-12-01', 1, cut), used: 40 }]                    // last day Friday 11
+  const days = planHarvest({ cut, from: '2026-12-11', to: '2026-12-11', sowings, needs: [], crops: new Map([[PEA, { name: 'Pea', g_per_tray: 100 }]]) })
+  const only = days[0].items[0]
+  assert.deepEqual([only.suggested, only.spare, only.needed, only.part_g], [1, 1, 0, 0])
 })

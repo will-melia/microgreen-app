@@ -24,21 +24,27 @@ export async function autoHarvest(c, userId) {
   const touched = new Set()
   for (const day of await planFor(c, userId, { ...shelf, sowings, from, to: addDays(today, -1), passed: true })) {
     for (const p of day.items.flatMap((i) => i.parts)) {
-      if (!p.trays || !auto.has(p.planting_id)) continue
+      if (!auto.has(p.planting_id) || !(p.trays || p.part_g)) continue
+      touched.add(p.planting_id)
+      if (!p.trays) { await snip(c, userId, p.planting_id, day.date, p.part_g); continue }
       // one automatic row per sowing and day
       const { rowCount } = await c.query('update harvests set trays = trays + $4 where planting_id = $1 and user_id = $2 and automatic and harvested_on = $3', [p.planting_id, userId, day.date, p.trays])
       if (!rowCount) await c.query('insert into harvests (user_id, planting_id, harvested_on, trays, yield_g, automatic) values ($1, $2, $3, $4, null, true)', [userId, p.planting_id, day.date, p.trays])
-      touched.add(p.planting_id)
+      if (p.part_g) await snip(c, userId, p.planting_id, day.date, p.part_g)             // after the trays: it is from the next one
     }
   }
   return touched.size
 }
 
+const snip = (c, userId, plantingId, day, grams) =>
+  c.query('insert into part_cuts (user_id, planting_id, cut_on, grams, automatic) values ($1, $2, $3, $4, true)', [userId, plantingId, day, grams])
+
 /** Mark the sowings that were ready during a closure that has started. The mark stays even if the closure is later changed or removed. */
 async function holdForBreaks(c, userId, sowings, today) {
   const { rows: closed } = await c.query('select first_day::text as a, last_day::text as b from breaks where user_id = $1 and harvesting and first_day <= $2::date', [userId, today])
   for (const s of closed.length ? sowings : []) {
-    const hit = closed.filter((x) => s.opens_on <= x.b && s.final_on >= x.a).map((x) => x.a).sort()[0]
+    const hit = [s.unattended_from, ...closed.filter((x) => s.opens_on <= x.b && s.final_on >= x.a).map((x) => x.a)]
+      .filter((d) => d && d <= today).sort()[0]
     if (!hit || (s.held_from && s.held_from <= hit)) continue
     s.held_from = hit
     await c.query('update plantings set held_from = $3 where id = $1 and user_id = $2', [s.planting_id, userId, hit])
@@ -62,8 +68,10 @@ async function putBack(c, userId, cropId, which) {
  * Somebody is saying what was really cut of a crop on a day that has passed, so what the app wrote down for that day makes way for it (its trays
  * go back on the shelf for the next cutting day). Other sowings on their last day stay as they are. With no cutting days set nothing moves.
  */
-export const makeWay = (c, userId, cropId, day, plantingIds) =>
-  putBack(c, userId, cropId, (h, w, cut) => cut.length > 0 && h.harvested_on === day && (plantingIds.includes(h.planting_id) || !w || w.final_on > day))
+export const makeWay = async (c, userId, cropId, day, plantingIds) => {
+  await c.query('delete from part_cuts s using plantings p where p.id = s.planting_id and s.user_id = $1 and p.crop_id = $2 and s.cut_on = $3 and s.automatic', [userId, cropId, day])
+  await putBack(c, userId, cropId, (h, w, cut) => cut.length > 0 && h.harvested_on === day && (plantingIds.includes(h.planting_id) || !w || w.final_on > day))
+}
 
 /** After a longer growing time: trays harvested automatically from a sowing that is not ready yet go back on the shelf. */
 export const notReadyYet = (c, userId, cropId) => putBack(c, userId, cropId, (_h, w) => w != null && w.opens_on >= todayIso())

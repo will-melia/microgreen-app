@@ -103,7 +103,18 @@ test('a delivery weekday changed for good moves the standing orders and what was
   assert.deepEqual(ok(await call(f.u, 'GET', '/api/settings')).settings.delivery_days, [dow(3)])
   assert.equal(new Set(now).size, now.length)
   assert.ok(now.every((d) => (d < r.starts_on ? had.includes(d) : isoDow(d) === dow(3))), JSON.stringify({ had, now, r }))
-  assert.equal(now.length, had.length)
+  const week = (d) => addDays(d, 1 - isoDow(d))                      // one delivery a week; how many fit in the weeks made ahead depends on today
+  assert.equal(new Set(now.map(week)).size, now.length)
+  assert.ok(had.every((d) => now.map(week).includes(week(d))), JSON.stringify({ had, now, r }))
+})
+
+test('today’s delivery day moved to an earlier weekday leaves today’s delivery where it is', async () => {
+  const f = await farm('dm-week-today', { delivery_days: [dow(0)] })
+  ok(await call(f.u, 'PUT', '/api/standing-orders', { customer_id: f.cust, weekday: dow(0), lines: [{ product_id: f.box, qty: 2 }] }))
+  assert.ok((await f.orders()).some((o) => o.delivery_date === today))
+  ok(await call(f.u, 'POST', '/api/week-days', { kind: 'deliver', from: dow(0), to: dow(-1) }))
+  const now = (await f.orders()).filter((o) => o.status !== 'cancelled').map((o) => o.delivery_date).sort()
+  assert.equal(now[0], today, JSON.stringify(now))
 })
 
 test('a sowing or harvest weekday changed for good, crops with that day of their own included', async () => {

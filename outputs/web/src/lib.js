@@ -7,7 +7,9 @@ export const gone = (o) => o.status === 'delivered' || (o.shop_stock && o.shop_l
 
 export const NONE = Object.freeze([])
 const FARM_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit' })
-export const isoToday = () => FARM_DAY.format(new Date())
+let testDays = 0                                                    // the account that is testing can move its day (TestClock.jsx)
+export const setTestDays = (n) => { testDays = n }
+export const isoToday = () => addDays(FARM_DAY.format(new Date()), testDays)
 export const addDays = (iso, n) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
 export const daysBetween = (a, b) => Math.round((Date.parse(`${day10(b)}T00:00:00Z`) - Date.parse(`${day10(a)}T00:00:00Z`)) / 86400000)
 export const isoDow = (iso) => ((new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7) + 1                   // 1 = Monday ... 7 = Sunday

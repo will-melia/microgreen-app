@@ -9,7 +9,7 @@ import { todayIso } from './dates.js'
 
 export async function loadBreaks(db, userId) {
   const { rows } = await db.query(
-    `select b.id, b.customer_id, c.name as customer_name, b.first_day::text as first_day, b.last_day::text as last_day, b.sowing, b.harvesting, b.delivering, b.note
+    `select b.id, b.customer_id, c.name as customer_name, b.first_day::text as first_day, b.last_day::text as last_day, b.sowing, b.harvesting, b.delivering, b.unattended, b.note
        from breaks b left join customers c on c.id = b.customer_id and c.user_id = b.user_id
       where b.user_id = $1 order by b.first_day, b.id`, [userId])
   return rows
@@ -18,6 +18,9 @@ export async function loadBreaks(db, userId) {
 /** The break that covers a day for `what` ('sowing', 'harvesting' or 'delivering'); a customer's own break counts only for deliveries. */
 export const breakOn = (breaks, what, day, customerId = null) =>
   breaks.find((b) => b[what] && day >= b.first_day && day <= b.last_day && (b.customer_id == null || b.customer_id === customerId))
+
+export const stopsGrowing = (b, sow, cut) =>
+  b.unattended && b.customer_id == null && sow <= b.last_day && cut >= b.first_day
 
 /** SQL: is the order `o` on a day when its customer is not being delivered to? */
 export const inBreak = (o, day = `${o}.delivery_date`) => `exists (select 1 from breaks b where b.user_id = ${o}.user_id and b.delivering

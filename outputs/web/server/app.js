@@ -26,8 +26,9 @@ import { router as savesRouter } from './saves.js'
 import { router as breaksRouter } from './breakroutes.js'
 import { router as shopsRouter } from './shops.js'
 import { router as billingRouter } from './billing.js'
+import { router as agentRouter } from './agent.js'
 
-export function createApp() {
+export function createApp({ testClock } = {}) {
   const app = express()
   if (config.trustProxy) app.set('trust proxy', /^\d+$/.test(config.trustProxy) ? Number(config.trustProxy) : config.trustProxy)
   app.disable('x-powered-by')
@@ -46,6 +47,10 @@ export function createApp() {
   })
 
   app.use(saving)
+  if (testClock) {
+    app.use('/api', testClock.onTestDay)
+    app.use('/api/test-clock', testClock.router)
+  }
   app.use('/api/auth/oauth', oauthRouter)
   app.use('/api/auth', authRouter)
   app.use('/api/admin', adminRouter)
@@ -53,7 +58,7 @@ export function createApp() {
   app.use('/api/billing', billingRouter)
   // Everything below needs a signed-in user and runs its queries as that user (req.db, row-level security).
   // (reports before sales: /rota/week must win over /rota/:id)
-  for (const r of [settingsRouter, daysRouter, cropsRouter, growRouter, costsRouter, reportsRouter, salesRouter, productsRouter, ordersRouter, moveOrderRouter, packingRouter, experimentsRouter, savesRouter, breaksRouter, shopsRouter]) {
+  for (const r of [settingsRouter, daysRouter, cropsRouter, growRouter, costsRouter, reportsRouter, salesRouter, productsRouter, ordersRouter, moveOrderRouter, packingRouter, experimentsRouter, savesRouter, breaksRouter, shopsRouter, agentRouter]) {
     app.use('/api', r)
   }
   app.use('/api', (_req, res) => res.status(404).json({ ok: false, error: 'Not found.' }))

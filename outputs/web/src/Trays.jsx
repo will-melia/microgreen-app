@@ -9,8 +9,9 @@ import { Btn, Chips, Empty, Err, Field, Head, More, Panel, Sheet, Stepper, Switc
 import { NONE, addDays, dayName, daysBetween, fmt, fmtDay, fmtLong, fmtShort, grams, groupBy, isoToday, num, numOrNull, plural, sum, midDay } from './lib.js'
 import { Tabs, useAdd } from './nav.jsx'
 import MoveDay from './MoveDay.jsx'
-import { BreakBanner, HeldTrays } from './Breaks.jsx'
+import { BreakBanner, HeldTrays, useEmptyFarm } from './Breaks.jsx'
 import { NO_WEIGHT, Weight, readWeight } from './Weight.jsx'
+import { WeekTag, useTags } from './WeekTag.jsx'
 import './Trays.css'
 
 // The shelves, in the order the trays are grown (sown + growing days). Each tile is the tray as it looks today: covered while it is in the dark, then
@@ -32,7 +33,7 @@ export default function Trays() {
       <Head title="Trays" sub={rows.length ? `${plural(trays(rows), 'tray')} on the shelves: ${num(already)} past their ready date, ${num(dueToday)} due today. ${ordered ? `${num(ordered)} to cut today for orders.` : 'No orders to cut today.'}` : null}><Tabs of="/trays" /><Btn icon="sow" kind="primary" onClick={() => add('sow')}>Sow</Btn></Head>
       <Wait res={res} />
       <HeldTrays onOpen={(p) => { const t = rows.find((r) => r.ids.includes(p.id)); if (t) setOpen(t.key) }} />
-      {uncovered.length > 0 && <p className="say warn mb"><Icon name="alert" /><span><b>Orders nothing sown can cover:</b> {[...new Set(uncovered.map((u) => `${shortName(u.crop_name)} ${fmtDay(u.cut_on)}`))].slice(0, 4).join(', ')}{uncovered.length > 4 ? ` and ${uncovered.length - 4} more` : ''}.</span><Link to="/trays/to-sow">See why</Link></p>}
+      {uncovered.length > 0 && <p className="say warn mb"><Icon name="alert" /><span><b>Orders nothing sown can cover:</b> {[...groupBy(uncovered, (u) => u.crop_name)].slice(0, 4).map(([name, list]) => `${shortName(name)} ${[...new Set(list.map((u) => u.cut_on))].sort().map(fmtDay).join(' and ')}`).join(', ')}{new Set(uncovered.map((u) => u.crop_name)).size > 4 ? ' and more' : ''}.</span><Link to="/trays/to-sow">See why</Link></p>}
       {res.data && !rows.length && <Empty art={<TrayArt grown={0} className="big" />} title="The shelves are empty" action={<Btn icon="sow" kind="primary" onClick={() => add('sow')}>Sow some trays</Btn>}>Trays appear here as soon as you sow them, and leave once they are harvested.</Empty>}
       <div className="shelves">
       {[...groupBy(rows, (r) => r.due ?? '')].map(([d, gs]) => (
@@ -50,24 +51,30 @@ function planWords(g) {
   if (!g.planned.length) return g.is_ready ? 'No cut planned' : null
   const one = (c) => {
     const when = c.day === isoToday() ? 'Today' : fmtDay(c.day)
-    const what = c.ordered === c.trays ? `${c.trays} for orders` : c.ordered ? `${c.trays} (${c.ordered} for orders)` : `${c.trays} on last cutting day`
+    const whole = !c.trays ? '' : c.ordered === c.trays ? `${c.trays} for orders` : c.ordered ? `${c.trays} (${c.ordered} for orders)` : `${c.trays} on last cutting day`
+    const what = [whole, c.g > 0 && `snip ${grams(c.g)}`].filter(Boolean).join(' + ')
     return `${when}: ${what}${g.due && c.day < g.due ? ', early' : ''}`
   }
-  return `${g.planned.slice(0, 2).map(one).join(' · ')}${g.planned.length > 2 ? ' · …' : ''}`
+  return `${g.planned.slice(0, 2).map(one).join('\n')}${g.planned.length > 2 ? `\n+ ${g.planned.length - 2} more` : ''}`
 }
 
 function TrayTile({ g, onOpen }) {
   const crop = useCropMap()(g.crop_id)
+  const tag = useTags()(g.crop_id, g.sown, g.due)
   const all = g.suggest === g.trays_remaining && !g.unsure           // only then does one tap harvest the lot; otherwise the panel asks how many
   const early = g.due && g.due > isoToday()
   const words = planWords(g)
+  const empty = useEmptyFarm()(g.sown, g.due)                          // nobody there to water it before it is grown
   return (
     <div className={`card hit tray${g.is_ready ? ' ready' : ''}`}>
       <button type="button" className="tray-hit" onClick={onOpen} aria-label={`${g.crop_name}, ${plural(g.trays_remaining, 'tray')}, sown ${fmtDay(g.sown)}${g.due ? `, ready ${fmtDay(g.due)}` : ''}`}>
+        <WeekTag tag={tag} />
         <TrayArt crop={crop} grown={g.grown} covered={g.covered} />
         <b>{shortName(g.crop_name)}</b>
         <small>{g.covered ? `Dark until ${daysBetween(isoToday(), g.uncover) < 2 ? midDay(g.uncover) : fmt(g.uncover, { weekday: 'short' })}` : g.total ? `Day ${g.age} of ${g.total}` : `Day ${g.age}`}{g.due ? ` · ready ${fmtDay(g.due)}` : ''}</small>
+        {g.snipped > 0 && <small><b>Part cut:</b> {grams(g.snipped)} gone from one tray</small>}
         {words && <small className="tray-plan">{words}</small>}
+        {empty && <small className="tray-lost">Dies: farm empty from {fmtDay(empty)}</small>}
         <span className="count">{g.trays_remaining}<i>{g.trays_remaining === 1 ? 'tray' : 'trays'}</i></span>
       </button>
       <span className="tray-bar" aria-hidden="true"><i style={{ width: `${g.grown * 100}%` }} /></span>
@@ -85,8 +92,11 @@ export const reasonName = (r) => REASONS.find(([k]) => k === r)?.[1] ?? r
  */
 export function TrayPanel({ g, planned, onClose }) {
   const crop = useCropMap()(g.crop_id)
+  const tag = useTags()(g.crop_id, g.sown, g.due)
   const today = isoToday()
-  const [mode, setMode] = useState('harvest')
+  const canSnip = g.parts?.[0]?.snipped_g !== undefined
+  const [mode, setMode] = useState(planned?.snip && !planned.whole ? 'snip' : 'harvest')
+  const [cutG, setCutG] = useState(planned?.snip ?? '')
   const [n, setN] = useState(planned?.trays ?? (g.suggest || g.trays_remaining))
   const [w, setW] = useState(NO_WEIGHT)
   const [on, setOn] = useState(planned?.day ?? today)
@@ -100,22 +110,26 @@ export function TrayPanel({ g, planned, onClose }) {
   const stay = mode === 'harvest' ? spare - lost : Math.max(0, g.trays_remaining - (Number(n) || 0))
   const go = async () => {
     const picked = { trays: n, weight: weight.grams, weighed: weight.weighed ?? n, each: weight.each }
-    const ok = mode === 'bin' ? await bin(g, { trays: n, reason, notes: note })
+    const from = planned?.snip_from ?? g.parts.find((p) => p.trays_remaining > 0)?.id
+    const ok = mode === 'snip' ? await outcome(g, { snips: [{ planting_id: from, grams: Number(cutG) }], on })
+      : mode === 'bin' ? await bin(g, { trays: n, reason, notes: note })
       : lost ? await outcome(g, { harvested: picked, lost: { trays: lost, reason, notes: note }, on })
         : await harvest(g, { ...picked, on })
     if (ok) onClose()
   }
   return (
-    <Sheet tone={mode === 'harvest' ? 'harvest' : 'money'} title={shortName(g.crop_name)} sub={`Sown ${fmtDay(g.sown)} · day ${g.age}${g.total ? ` of ${g.total}` : ''}${g.due ? ` · normally ready ${fmtDay(g.due)}` : ''}`} art={<CropArt crop={crop} size={48} />} onClose={onClose}
-      foot={mode !== 'fix' && <Btn kind={mode === 'harvest' ? 'tone' : 'danger'} className="full" icon={mode === 'harvest' ? 'harvest' : 'trash'} disabled={!(n > 0) || future} onClick={go}>{future ? `Planned for ${fmtDay(on)}: record it then` : mode === 'harvest' ? (lost ? `Harvest ${Number(n) || 0} · throw away ${lost}` : `Harvest ${plural(Number(n) || 0, 'tray')}`) : `Throw away ${plural(Number(n) || 0, 'tray')}`}</Btn>}>
+    <Sheet tone={mode === 'harvest' ? 'harvest' : 'money'} title={shortName(g.crop_name)} sub={<><WeekTag tag={tag} /> {`Sown ${fmtDay(g.sown)} · day ${g.age}${g.total ? ` of ${g.total}` : ''}${g.due ? ` · normally ready ${fmtDay(g.due)}` : ''}`}</>} art={<CropArt crop={crop} size={48} />} onClose={onClose}
+      foot={mode === 'snip' ? <Btn kind="tone" className="full" icon="harvest" disabled={!(cutG > 0) || on > today} onClick={go}>{on > today ? `Planned for ${fmtDay(on)}: record it then` : `Snip ${cutG > 0 ? grams(Number(cutG)) : ''}, the tray stays`}</Btn> : mode !== 'fix' && <Btn kind={mode === 'harvest' ? 'tone' : 'danger'} className="full" icon={mode === 'harvest' ? 'harvest' : 'trash'} disabled={!(n > 0) || future} onClick={go}>{future ? `Planned for ${fmtDay(on)}: record it then` : mode === 'harvest' ? (lost ? `Harvest ${Number(n) || 0} · throw away ${lost}` : `Harvest ${plural(Number(n) || 0, 'tray')}`) : `Throw away ${plural(Number(n) || 0, 'tray')}`}</Btn>}>
       <TrayArt crop={crop} grown={g.grown} covered={g.covered} className="big" />
-      <Chips label="What to do" value={mode} onChange={setMode} options={[['harvest', 'Harvest', 'harvest'], ['bin', 'Throw away', 'trash'], ['fix', 'Change', 'edit']]} />
-      {mode !== 'fix' && <div className="row"><Stepper value={n} min={1} max={g.trays_remaining} label="trays" suffix={`of ${g.trays_remaining}`} onChange={setN} /></div>}
+      <Chips label="What to do" value={mode} onChange={setMode} options={[['harvest', 'Harvest', 'harvest'], ...(canSnip ? [['snip', 'Snip', 'harvest']] : []), ['bin', 'Throw away', 'trash'], ['fix', 'Change', 'edit']]} />
+      {mode === 'snip' && <><Field label="Cut from one tray" suffix="g"><input type="number" inputMode="decimal" min="0" value={cutG} onChange={(e) => setCutG(e.target.value)} /></Field><When value={on > today ? today : on} min={g.sown} onChange={setOn} label="Cut on" /></>}
+      {mode !== 'fix' && mode !== 'snip' && <div className="row"><Stepper value={n} min={1} max={g.trays_remaining} label="trays" suffix={`of ${g.trays_remaining}`} onChange={setN} /></div>}
       {mode === 'harvest' && planned && <p className="muted">The plan: {plural(planned.trays, 'tray')} on {fmtLong(planned.day)}{planned.ordered ? `, ${planned.ordered} of them for orders` : ', none of them ordered (their last cutting day)'}.</p>}
       {mode === 'harvest' && g.due && on < g.due && <p className="say"><Icon name="alert" />Early cut: these are normally ready {fmtLong(g.due)}.</p>}
       {mode === 'harvest' && !planned && g.suggest > 0 && g.suggest < g.trays_remaining && <p className="muted">{plural(g.suggest, 'tray')} to cut today. The rest can stay for the next harvest day.</p>}
       {/* a box for each tray being harvested */}
       {mode === 'harvest' && !future && <Weight value={w} onChange={setW} trays={Number(n) || 1} />}
+      {mode === 'harvest' && !future && g.snipped > 0 && <p className="muted">Weigh what is on the tray now: the {grams(g.snipped)} snipped earlier is added for you.</p>}
       {mode === 'harvest' && (future
         ? <p className="say"><Icon name="calendar" /><span>{fmtLong(on)} has not come yet.</span><button type="button" className="textlink" onClick={() => setOn(today)}>I cut them today</button></p>
         : <When value={on} min={g.sown} onChange={setOn} label="Harvested on" />)}
@@ -128,7 +142,7 @@ export function TrayPanel({ g, planned, onClose }) {
         <Chips label="Why" value={reason} onChange={setReason} options={REASONS.map(([k, t]) => [k, t, k])} />
         <Field label="Note"><input type="text" maxLength={500} placeholder="Only if you want one" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
       </>}
-      {mode !== 'fix' && !future && Number(n) > 0 && <p className="muted" role="status"><b>After this:</b> {stay ? `${plural(stay, 'tray')} still growing` : 'none of these left on the shelf'}.</p>}
+      {mode !== 'fix' && mode !== 'snip' && !future && Number(n) > 0 && <p className="muted" role="status"><b>After this:</b> {stay ? `${plural(stay, 'tray')} still growing` : 'none of these left on the shelf'}.</p>}
       {mode === 'fix' && g.parts.map((p, i) => <div key={p.id} className="group">
         {g.parts.length > 1 && <h3><Icon name="sow" />Group {i + 1} of {g.parts.length}: {plural(p.trays, 'tray')}{sowingWords(p) ? `, ${sowingWords(p)}` : ''}</h3>}
         <SowingForm p={p} onDone={onClose} />
@@ -184,6 +198,7 @@ const GAPS = {
 
 /** The next weeks of sowing, worked out from every order and standing order. */
 export function ToSow() {
+  const tagFor = useTags()
   const add = useAdd()
   const { res, rows, tooLate, missing, uncovered } = useSowPlan()
   const [move, setMove] = useState(null)                                     // the sowing day being moved
@@ -215,13 +230,13 @@ export function ToSow() {
           <span className="grow"><b>{shortName(u.crop_name)}</b>: {plural(u.trays_short, 'tray')} short for {u.deliveries.map(fmtDay).join(', ')}
             <small>{[u.earlier ? `Sown ${fmtShort(u.earlier.sown_on)}: last cutting day ${fmtDay(u.earlier.last_cut_on)}.` : 'No earlier batch is free.',
               u.next ? `Next batch (sown ${fmtShort(u.next.sown_on)}) is ready ${fmtDay(u.next.ready_on)}.` : 'No later batch is sown.'].join(' ')}</small></span>
-          <small>cut {fmtDay(u.cut_on)}</small></li>))}</ul></More>}
+          <Link className="btn small" to={`/orders/pack?day=${u.deliveries[0]}`}>See orders</Link></li>))}</ul></More>}
       {[soon, later].map((set, i) => { const cards = set.length > 0 && <div key={i} className="sow-days">
         {set.map(([d, list]) => (
           <Panel key={d} tone="sow" icon="sow" title={dayName(d)} className={d === today ? 'now' : ''}
             aside={<span className="row" style={{ gap: 6 }}>{d === today ? <Btn className="small" kind="tone" icon="check" onClick={() => sow(list)}>All sown</Btn> : <span className="muted mono">{plural(sum(list, (r) => r.trays), 'tray')}</span>}<button type="button" className="icon-btn" onClick={() => setMove(d)}><Icon name="calendar" label={`Change the day: ${fmtDay(d)}`} /></button></span>}>
             {list.some((r) => r.closed) && <p className="say warn"><Icon name="alert" />You are not sowing on {fmtDay(d)}. Move the day, sow early, or take it off.</p>}
-            <ul className="sow-list">{list.map((r) => <li key={r.crop_id} title={`For ${[...new Set(r.deliveries.map((x) => fmtDay(x.date)))].join(', ')}`}><CropArt id={r.crop_id} size={40} /><b>{shortName(r.crop_name)}</b><span className="mono">{r.trays}</span></li>)}</ul>
+            <ul className="sow-list">{list.map((r) => <li key={r.crop_id} title={`For ${[...new Set(r.deliveries.map((x) => fmtDay(x.date)))].join(', ')}`}><CropArt id={r.crop_id} size={40} /><span className="grow"><b>{shortName(r.crop_name)}</b><WeekTag tag={tagFor(r.crop_id, d)} before="For " /></span><span className="mono">{r.trays}</span></li>)}</ul>
           </Panel>
         ))}
       </div>; return i && cards ? <More key="later" open={!soon.length || innerWidth > 760} label={`Later (${plural(set.length, 'sowing day')})`}>{cards}</More> : cards })}

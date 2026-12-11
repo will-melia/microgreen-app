@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { scoped } from './auth/middleware.js'
 import { HttpError } from './auth/validate.js'
-import { body, id, int, text } from './input.js'
+import { body, date, id, int, num, text } from './input.js'
 import { deliverOrder } from './automatic.js'
 import { leaveDrop } from './shops.js'
 import { closeUnusedBag, cropExists, discardTrays, harvestOf, harvestTrays, lockSowings, lossOf, lostOnOf, refreshStats, sowOne, sowingOf, sownOnOf, traysAccountedFor } from './grow.js'
@@ -88,7 +88,8 @@ async function undoSow(c, uid, { done, trials }) {
 }
 
 // ---- what happened to some trays: harvested, thrown away, or both ------------------------------
-// { key, planting_ids, on?, expect_remaining?, harvest?: { trays, yield_g?, weighed_trays?, tray_weights?, notes? }, losses?: [{ trays, reason, notes? }] }
+// { key, planting_ids, on?, expect_remaining?, harvest?: { trays, yield_g?, weighed_trays?, tray_weights?, notes? }, losses?: [{ trays, reason, notes? }],
+//   snips?: [{ planting_id, grams }] }  grams cut from a tray that stays (db/09_part_cuts.sql)
 // The harvest comes off the oldest sowing first (as always); what is lost comes off what is left, in the order the sowings were sent.
 router.post('/trays/outcome', async (req, res) => {
   const b = body(req)
@@ -96,13 +97,17 @@ router.post('/trays/outcome', async (req, res) => {
   const pids = [...new Set(list(b.planting_ids, 'The list of sowings', 200).map((x) => id(x, 'planting')))]
   const losses = b.losses == null || (Array.isArray(b.losses) && !b.losses.length) ? [] : list(b.losses, 'The losses', 10).map((l) => lossOf(l ?? {}))
   const harvest = b.harvest ? harvestOf({ ...b.harvest, planting_ids: pids, harvested_on: b.on }) : null
-  if (!harvest && !losses.length) throw new HttpError(400, 'Say how many were harvested or thrown away.')
+  const snips = b.snips == null || (Array.isArray(b.snips) && !b.snips.length) ? [] : list(b.snips, 'The snips', 200).map((s) => ({ pid: id(s?.planting_id, 'planting'), grams: num(s?.grams, 'Grams cut', { max: 100000 }) }))
+  if (snips.some((s) => !(s.grams > 0) || !pids.includes(s.pid))) throw new HttpError(400, 'Say how many grams were cut.')
+  if (!harvest && !losses.length && !snips.length) throw new HttpError(400, 'Say how many were harvested or thrown away.')
+  const snippedOn = !snips.length ? null : b.on ? date(b.on, 'Cut on') : todayIso()
+  if (snippedOn > todayIso()) throw new HttpError(400, 'Cut on cannot be in the future.')
   const lostOn = losses.length ? lostOnOf(b.on || todayIso()) : null
   const expect = b.expect_remaining == null ? null : int(b.expect_remaining, 'Trays left', { min: 0, max: 1000000 })
   const key = keyOf(b.key)
   const out = await req.db.tx((c) => once(c, uid, key, 'trays', async () => {
     // the app writes down past harvests by itself: not while a past day is being filled in
-    if ((harvest?.harvestedOn ?? lostOn) < todayIso()) await c.query("select pg_advisory_xact_lock(hashtext('automatic:' || $1))", [uid])
+    if ((harvest?.harvestedOn ?? lostOn ?? snippedOn) < todayIso()) await c.query("select pg_advisory_xact_lock(hashtext('automatic:' || $1))", [uid])
     const ps = await lockSowings(c, uid, pids)
     const free = async (p) => p.trays - await traysAccountedFor(c, uid, p.id)
     const remaining = async () => { let n = 0; for (const p of ps) n += await free(p); return n }
@@ -123,12 +128,22 @@ router.post('/trays/outcome', async (req, res) => {
       }
       if (left > 0) throw new HttpError(409, `There are not enough trays for that: ${trayWord(left)} too many. Nothing was saved.`)
     }
-    return { harvests, discards, crop_id: ps[0].crop_id, remaining: await remaining() }
+    // last, so a snip is from the tray left after the ones just taken
+    const cuts = []
+    for (const s of snips) {
+      const p = ps.find((x) => x.id === s.pid)
+      if (snippedOn < p.sown) throw new HttpError(400, 'Cut on cannot be before the sown date.')
+      if (!(await free(p) > 0)) throw new HttpError(409, 'There is no tray left of that sowing to cut from. Nothing was saved.')
+      const { rows: [row] } = await c.query('insert into part_cuts (user_id, planting_id, cut_on, grams) values ($1, $2, $3, $4) returning id', [uid, p.id, snippedOn, s.grams])
+      cuts.push(row.id)
+    }
+    return { harvests, discards, snips: cuts, crop_id: ps[0].crop_id, remaining: await remaining() }
   }))
   res.status(out.repeated ? 200 : 201).json({ ok: true, ...out })
 })
 
-async function undoTrays(c, uid, { harvests, discards, crop_id }) {
+async function undoTrays(c, uid, { harvests, discards, snips = [], crop_id }) {
+  await c.query('delete from part_cuts where user_id = $1 and id = any($2::bigint[])', [uid, snips])
   await c.query('delete from discards where user_id = $1 and id = any($2::bigint[])', [uid, discards])
   await c.query('delete from harvests where user_id = $1 and id = any($2::bigint[])', [uid, harvests])
   await refreshStats(c, uid, crop_id)

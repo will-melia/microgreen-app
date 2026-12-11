@@ -3,23 +3,28 @@ import { scoped } from './auth/middleware.js'
 import { HttpError } from './auth/validate.js'
 import { body, bool, date, id, optId, text } from './input.js'
 import { addDays, todayIso } from './dates.js'
-import { breakOn, loadBreaks, reconcileBreaks, settlePast, untouched } from './breaks.js'
+import { breakOn, loadBreaks, reconcileBreaks, settlePast, stopsGrowing, untouched } from './breaks.js'
 import { dueDeliveries, keepRotaOrders } from './rota.js'
-import { onTheShelf } from './harvestplan.js'
+import { cuttingDays, cutWindow, onTheShelf } from './harvestplan.js'
 import { forecast } from './reports.js'
 import { upToDate } from './automatic.js'
+import { loadSettings } from './settings.js'
 
 // Adding, changing and removing time off, with a preview that is the real thing run and then thrown away, so it cannot say one thing and do another.
 export const router = Router()
 router.use(scoped)
 
 const LONGEST = 120
+// Growing time can be 120 days, with up to another two weeks each for working days and a moved sowing.
+const forecastEnd = (b) => addDays(b.last_day, b.unattended ? 148 : 35)
 
 function parse(b) {
   const customer_id = optId(b.customer_id, 'customer')
+  const unattended = customer_id == null && b.unattended != null && bool(b.unattended, 'Unattended')
   const v = {
-    customer_id, first_day: date(b.first_day, 'First day'), last_day: date(b.last_day, 'Last day'),
-    sowing: customer_id == null && b.sowing != null && bool(b.sowing, 'Sowing'), harvesting: customer_id == null && b.harvesting != null && bool(b.harvesting, 'Harvesting'),
+    customer_id, unattended, first_day: date(b.first_day, 'First day'), last_day: date(b.last_day, 'Last day'),
+    sowing: unattended || (customer_id == null && b.sowing != null && bool(b.sowing, 'Sowing')),
+    harvesting: unattended || (customer_id == null && b.harvesting != null && bool(b.harvesting, 'Harvesting')),
     delivering: customer_id != null || b.delivering == null || bool(b.delivering, 'Deliveries'), note: text(b.note, 'Note', 200),
   }
   if (v.last_day < v.first_day) throw new HttpError(400, 'The last day cannot be before the first.')
@@ -54,17 +59,17 @@ async function choose(c, userId, choices) {
 }
 
 /** Everything a break touches, as things stand. */
-async function report(c, userId, b) {
+async function report(c, userId, b, deliveryBreak = b, after = null) {
   const today = todayIso()
   const from = b.first_day < today ? today : b.first_day
   const only = b.customer_id
-  const { rows: orders } = b.delivering ? await c.query(
+  const { rows: orders } = deliveryBreak.delivering ? await c.query(
     `select o.id, o.customer_id, cu.name as customer_name, o.delivery_date::text as date, o.status, o.held_status, o.break_choice, o.invoice_ref, o.source, o.follows_rota,
             o.rota_date::text as rota_date, o.missed_at, o.shop_stock, t.total::float8 as total, t.amount_paid::float8 as paid, ${untouched('o')} as plain
        from orders o join customers cu on cu.id = o.customer_id and cu.user_id = o.user_id join order_totals t on t.order_id = o.id and t.user_id = o.user_id
       where o.user_id = $1 and o.delivery_date between $2::date and $3::date and ($4::bigint is null or o.customer_id = $4)
         and (o.status <> 'cancelled' or o.held_status is not null or o.break_choice = 'drop')
-      order by o.delivery_date, cu.name`, [userId, b.first_day, b.last_day, only]) : { rows: [] }
+      order by o.delivery_date, cu.name`, [userId, deliveryBreak.first_day, deliveryBreak.last_day, only]) : { rows: [] }
   const out = { dropped: [], decide: [], fixed: [] }
   for (const o of orders) {
     const one = { order_id: o.id, customer_name: o.customer_name, date: o.date, total: o.total }
@@ -74,19 +79,41 @@ async function report(c, userId, b) {
     else out.decide.push({ ...one, choice: o.break_choice === 'drop' ? 'cancel' : o.break_choice ?? 'review',
       why: o.shop_stock ? 'shop drop' : o.source !== 'rota' ? 'one-off' : o.date !== o.rota_date ? 'moved by you' : 'changed by you' })
   }
-  let trays = []
+  let trays = [], at_risk = []
+  const first_back = addDays(b.last_day, 1)
   if (b.harvesting) {
-    trays = (await onTheShelf(c, userId)).sowings.filter((s) => s.opens_on <= b.last_day && s.final_on >= b.first_day)
+    const shelf = (await onTheShelf(c, userId)).sowings
       .map((s) => ({ planting_id: s.planting_id, crop_id: s.crop_id, crop_name: s.crop_name, trays: s.left, sown_on: s.sown_on, opens_on: s.opens_on, final_on: s.final_on }))
       .sort((x, y) => x.opens_on.localeCompare(y.opens_on) || x.crop_name.localeCompare(y.crop_name))
+    at_risk = shelf.filter((s) => s.sown_on <= today && stopsGrowing(b, s.sown_on, s.opens_on))
+    trays = shelf.filter((s) => s.opens_on <= b.last_day && s.final_on >= b.first_day && !at_risk.includes(s))
+  }
+  if (b.unattended) {
+    const cut = cuttingDays(await loadSettings(c, userId))
+    const { rows: guide } = await c.query(
+      `select g.crop_id, cr.name as crop_name, g.days_to_harvest
+         from planting_guide g join crops cr on cr.id = g.crop_id where g.user_id = $1 order by cr.name`, [userId])
+    const first_harvest = guide.map(({ crop_id, crop_name, days_to_harvest }) => ({ crop_id, crop_name,
+      date: days_to_harvest == null ? null : cutWindow(first_back, addDays(first_back, Math.round(days_to_harvest)), cut).opens_on }))
+    const { affectedDeliveries } = after ?? await forecast(c, userId, today, forecastEnd(b), { forBreak: b, includeUncovered: false })
+    const { rows: names } = await c.query('select id, name from customers where user_id = $1', [userId])
+    const nameOf = new Map(names.map((n) => [n.id, n.name])), deliveries = new Map()
+    for (const { customer_id, date, crop_name } of affectedDeliveries) {
+      const key = `${customer_id}|${date}`
+      if (!deliveries.has(key)) deliveries.set(key, { customer_name: nameOf.get(customer_id), date, crop_names: new Set() })
+      deliveries.get(key).crop_names.add(crop_name)
+    }
+    const cannot_grow = [...deliveries.values()].map((d) => ({ ...d, crop_names: [...d.crop_names].sort() }))
+      .sort((x, y) => x.date.localeCompare(y.date) || x.customer_name.localeCompare(y.customer_name))
+    Object.assign(out, { at_risk, cannot_grow, first_harvest })
   }
   // the first delivery after it, so it is plain which week things pick up
   let next_delivery = null
-  if (b.delivering) {
-    const due = await dueDeliveries(c, addDays(b.last_day, 1), addDays(b.last_day, 35), only)
+  if (deliveryBreak.delivering) {
+    const due = await dueDeliveries(c, addDays(deliveryBreak.last_day, 1), addDays(deliveryBreak.last_day, 35), only)
     next_delivery = [...due.values()].map((d) => d.day).sort()[0] ?? null
   }
-  return { ...out, trays, first_back: addDays(b.last_day, 1), next_delivery, from }
+  return { ...out, trays, first_back, next_delivery, from }
 }
 
 /** The forecast asks several things at once; one connection answers them in turn. */
@@ -96,7 +123,7 @@ function inTurn(c) {
 }
 
 /** Save (or change) a break and say what that did. `before` is looked at first, to say what dropped out. */
-async function apply(c, userId, v, breakId, choices) {
+async function apply(c, userId, v, breakId, choices, extension) {
   await c.query("select pg_advisory_xact_lock(hashtext('automatic:' || $1))", [userId])
   await keepRotaOrders(c, userId)                       // the next weeks exist as orders, so there is something real to show
   if (breakId != null) {
@@ -110,44 +137,50 @@ async function apply(c, userId, v, breakId, choices) {
     const { rowCount } = await c.query('select 1 from customers where id = $1 and user_id = $2', [v.customer_id, userId])
     if (!rowCount) throw new HttpError(404, 'Customer not found.')
   }
-  const clash = (await loadBreaks(c, userId)).find((x) => x.customer_id === v.customer_id && x.first_day <= v.last_day && x.last_day >= v.first_day)
+  const clash = (await loadBreaks(c, userId)).find((x) => x.customer_id === v.customer_id && x.first_day <= (extension ?? v).last_day && x.last_day >= v.first_day)
   if (clash) throw new HttpError(409, `That overlaps a break you already have (${clash.first_day} to ${clash.last_day}). Change that one instead.`)
   const today = todayIso()
-  const from = v.first_day < today ? today : v.first_day
-  const horizon = addDays(v.last_day, 35)
-  const sowingBefore = (await forecast(inTurn(c), userId, today, horizon)).items
-  const dueBefore = v.delivering ? await dueDeliveries(c, from, v.last_day, v.customer_id) : new Map()
-  const { rows: [row] } = await c.query(
-    `insert into breaks (user_id, customer_id, first_day, last_day, sowing, harvesting, delivering, note) values ($1,$2,$3,$4,$5,$6,$7,$8) returning id`,
-    [userId, v.customer_id, v.first_day, v.last_day, v.sowing, v.harvesting, v.delivering, v.note])
-  if (breakId != null) await c.query('update breaks set id = $3 where id = $1 and user_id = $2', [row.id, userId, breakId])
+  const horizon = forecastEnd(v)
+  const sowingBefore = (await forecast(inTurn(c), userId, today, horizon, { includeUncovered: false })).items
+  const deliveryBreak = extension ? { ...extension, first_day: v.delivering ? v.first_day : extension.first_day } : v
+  const deliveryFrom = deliveryBreak.first_day < today ? today : deliveryBreak.first_day
+  const dueBefore = deliveryBreak.delivering ? await dueDeliveries(c, deliveryFrom, deliveryBreak.last_day, v.customer_id) : new Map()
+  const insert = async (b) => (await c.query(
+    `insert into breaks (user_id, customer_id, first_day, last_day, sowing, harvesting, delivering, unattended, note) values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
+    [userId, b.customer_id, b.first_day, b.last_day, b.sowing, b.harvesting, b.delivering, b.unattended, b.note])).rows[0].id
+  const saved = await insert(v)
+  if (breakId != null) await c.query('update breaks set id = $3 where id = $1 and user_id = $2', [saved, userId, breakId])
+  if (extension) await insert(extension)
   await reconcileBreaks(c, userId)
   await choose(c, userId, choices)
-  const saved = breakId ?? row.id
-
-  const out = await report(c, userId, { ...v, id: saved })
-  const { rows: made } = await c.query("select customer_id, rota_date::text as day from orders where user_id = $1 and source = 'rota' and rota_date between $2::date and $3::date", [userId, from, v.last_day])
+  const after = await forecast(inTurn(c), userId, today, horizon, { forBreak: v.unattended ? v : null, includeUncovered: false })
+  const out = await report(c, userId, v, deliveryBreak, after)
+  const { rows: made } = await c.query("select customer_id, rota_date::text as day from orders where user_id = $1 and source = 'rota' and rota_date between $2::date and $3::date", [userId, deliveryFrom, deliveryBreak.last_day])
   const have = new Set(made.map((o) => `${o.customer_id}|${o.day}`))
   const { rows: names } = await c.query('select id, name from customers where user_id = $1', [userId])
   const nameOf = new Map(names.map((n) => [n.id, n.name]))
   out.not_made = [...dueBefore.values()].filter((d) => !have.has(d.key)).map((d) => ({ customer_name: nameOf.get(d.customer_id), date: d.day }))
     .sort((x, y) => x.date.localeCompare(y.date) || x.customer_name.localeCompare(y.customer_name))
 
-  const after = (await forecast(inTurn(c), userId, today, horizon)).items
+  const blocked = new Set(after.cannot_grow.map((i) => `${i.crop_id}|${i.sow_by}`))
   const left = new Map()
-  for (const i of after) left.set(`${i.crop_id}|${i.sow_by}`, (left.get(`${i.crop_id}|${i.sow_by}`) ?? 0) + (i.trays_to_sow ?? 0))
-  out.sowing_dropped = sowingBefore.filter((i) => i.trays_to_sow > 0).map((i) => ({ crop_id: i.crop_id, crop_name: i.crop_name, sow_by: i.sow_by, trays: i.trays_to_sow - (left.get(`${i.crop_id}|${i.sow_by}`) ?? 0) }))
+  for (const i of after.items) left.set(`${i.crop_id}|${i.sow_by}`, (left.get(`${i.crop_id}|${i.sow_by}`) ?? 0) + (i.trays_to_sow ?? 0))
+  out.sowing_dropped = sowingBefore.filter((i) => i.trays_to_sow > 0 && !blocked.has(`${i.crop_id}|${i.sow_by}`)).map((i) => ({ crop_id: i.crop_id, crop_name: i.crop_name, sow_by: i.sow_by, trays: i.trays_to_sow - (left.get(`${i.crop_id}|${i.sow_by}`) ?? 0) }))
     .filter((i) => i.trays > 0)
-  out.sowing_during = v.sowing ? after.filter((i) => i.trays_to_sow > 0 && i.sow_by >= v.first_day && i.sow_by <= v.last_day).map((i) => ({ crop_id: i.crop_id, crop_name: i.crop_name, sow_by: i.sow_by, trays: i.trays_to_sow })) : []
-  return { id: saved, ...out }
+  out.sowing_during = v.sowing ? after.items.filter((i) => i.trays_to_sow > 0 && i.sow_by >= v.first_day && i.sow_by <= v.last_day).map((i) => ({ crop_id: i.crop_id, crop_name: i.crop_name, sow_by: i.sow_by, trays: i.trays_to_sow })) : []
+  return { id: breakId ?? saved, ...out }
 }
 
 class Preview extends Error { constructor(out) { super('preview'); this.out = out } }
 const mutate = (req, breakId) => {
   const b = body(req)
   const v = parse(b), choices = choicesOf(b.choices)
+  const firstBack = addDays(v.last_day, 1)
+  const resume = v.unattended && b.deliveries_start_again ? date(b.deliveries_start_again, 'Deliveries start again') : firstBack
+  if (resume < firstBack) throw new HttpError(400, 'Deliveries must start again after the last day off.')
+  const extension = resume > firstBack ? parse({ first_day: firstBack, last_day: addDays(resume, -1) }) : null
   return (preview) => req.db.tx(async (c) => {
-    const out = await apply(c, req.auth.userId, v, breakId, choices)
+    const out = await apply(c, req.auth.userId, v, breakId, choices, extension)
     if (preview) throw new Preview(out)               // the transaction is rolled back: nothing was changed
     return out
   }).catch((e) => { if (e instanceof Preview) return e.out; throw e })

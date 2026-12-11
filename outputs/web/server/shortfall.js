@@ -1,7 +1,8 @@
 // Deliveries nothing on the shelf can meet and that it is now too late to sow for. Worked out by running the harvest plan forward (so a tray
 // planned for one day is not counted again for another), then keeping the shortages a sowing made today could not be ready for.
 // Crops with no grams per tray, and products with no recipe, cannot be judged: the forecast lists those under `missing`.
-import { EARLY_DAYS, addDays, cuttingDays, cutsAhead, onTheShelf, planHarvest, todayIso } from './harvestplan.js'
+import { EARLY_DAYS, addDays, cutBetween, cutDayOf, cuttingDays, cutsAhead, onTheShelf, planHarvest, todayIso } from './harvestplan.js'
+import { loadBreaks, stopsGrowing } from './breaks.js'
 import { loadMoves } from './days.js'
 import { cropFacts, cropNeeds } from './needs.js'
 import { loadSettings } from './settings.js'
@@ -18,17 +19,27 @@ function around(sowings, cropId, day) {
   }
 }
 
-export async function uncovered(db, userId, today = todayIso()) {
-  const settings = await loadSettings(db, userId), cut = cuttingDays(settings)
+export async function uncovered(db, userId, today = todayIso(), breaks = null) {
+  const settings = await loadSettings(db, userId), cut = cuttingDays(settings), ahead = cutsAhead(settings)
   const crops = await cropFacts(db, userId)
   const { sowings } = await onTheShelf(db, userId)
   const to = addDays(today, LOOK_AHEAD)
   const { needs, dates } = await cropNeeds(db, userId, today, addDays(to, 7), crops)
-  const { rows: harvested } = await db.query(
-    `select p.crop_id, h.planting_id, h.harvested_on::text as date, h.trays, h.automatic
-       from harvests h join plantings p on p.id = h.planting_id and p.user_id = h.user_id
-      where h.user_id = $1 and h.harvested_on between $2::date and $3::date`, [userId, today, to])
-  const days = planHarvest({ cut, ahead: cutsAhead(settings), moves: await loadMoves(db, userId, 'harvest'), from: today, to, sowings, needs, dates, crops, harvested })
+  const harvested = await cutBetween(db, userId, today, to)
+  const moves = await loadMoves(db, userId, 'harvest')
+  const unattended = (breaks ?? await loadBreaks(db, userId)).filter((b) => b.unattended)
+  let possible = needs
+  if (unattended.length) {
+    const plannedCuts = await loadMoves(db, userId, 'harvest', { ignoreUnattended: true })
+    possible = needs.filter((n) => {
+      const grow = crops.get(n.crop_id)?.days
+      if (grow == null) return true
+      const cutOn = cutDayOf(n, cut, ahead, plannedCuts, today)
+      const sow = addDays(cutOn, -Math.max(0, Math.round(grow) - (cut.length ? EARLY_DAYS : 0)))
+      return !unattended.some((b) => stopsGrowing(b, sow, cutOn))
+    })
+  }
+  const days = planHarvest({ cut, ahead, moves, from: today, to, sowings, needs: possible, dates, crops, harvested })
   const out = []
   for (const d of days) {
     for (const i of d.items) {

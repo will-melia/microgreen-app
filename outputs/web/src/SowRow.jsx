@@ -5,6 +5,7 @@ import { CropArt, shortName } from './art/art.jsx'
 import { keys, useResource } from './data.jsx'
 import { Btn, Field, Stepper, Switch, Tick, tryTo } from './kit.jsx'
 import { NONE, fmt, grams, num, plural } from './lib.js'
+import { WeekTag, useTags } from './WeekTag.jsx'
 
 const BLANK = { trays: null, seed: '', bag: '', bagName: '', medium: '', note: '' }
 
@@ -32,6 +33,7 @@ export const sowRows = (list) => tryTo(async () => {
  * `st` is what has been typed for this row; it is kept by the page, so "All sown" uses it too.
  */
 export default function SowRow({ r, now, st = {}, onChange }) {
+  const tag = useTags()(r.crop_id, r.day)
   const name = shortName(r.crop_name)
   const set = (patch) => onChange((was) => ({ ...was, ...patch }))
   const n = st.n ?? r.trays
@@ -49,9 +51,11 @@ export default function SowRow({ r, now, st = {}, onChange }) {
   return (
     <li className="sowrow">
       <CropArt id={r.crop_id} />
-      <span className="grow"><b>{name}</b><small>{small}</small></span>
-      <Stepper small value={n} min={1} max={10000} label={`trays of ${name} to sow`} onChange={(v) => set({ n: v })} />
-      {now && <Tick tone="sow" label={`${name}: ${plural(plan.trays, 'tray')} sown`} onDo={async () => { const ok = await sowRows([[r, st]]); if (ok) onChange(() => ({})); return ok }} />}
+      <span className="grow"><b>{name}</b><WeekTag tag={tag} before="For " /><small>{small}</small></span>
+      <span className="cut-do">
+        <Stepper small value={n} min={1} max={10000} label={`trays of ${name} to sow`} onChange={(v) => set({ n: v })} />
+        {now && <Tick tone="sow" label={`${name}: ${plural(plan.trays, 'tray')} sown`} onDo={async () => { const ok = await sowRows([[r, st]]); if (ok) onChange(() => ({})); return ok }} />}
+      </span>
       <div className="sow-links">
         {now && <button type="button" aria-expanded={!!st.open} onClick={() => set({ open: !st.open, ways: st.ways ?? [BLANK] })}><Icon name="down" />Seed, bag, compost, note</button>}
         <button type="button" onClick={async () => { if (await dropSow(r)) onChange(() => ({})) }}><Icon name="x" />Remove</button>

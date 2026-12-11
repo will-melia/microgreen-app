@@ -56,6 +56,9 @@ export const as = (u) => ({
   tx: (fn) => asUser(u.id, fn),
 })
 
+/** The test server's address, for a request whose answer is not JSON. */
+export const url = () => base
+
 export const call = (u, method, path, body) => fetch(base + path, {
   method, headers: { 'content-type': 'application/json', ...(u ? { authorization: `Bearer ${u.token}` } : {}) },
   body: body === undefined ? undefined : JSON.stringify(body),

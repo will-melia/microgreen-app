@@ -8,6 +8,7 @@ import { Btn, Chips, Empty, Head, Panel, Tag, Wait, tryTo } from './kit.jsx'
 import { NONE, dayName, fmt, fmtLong, grams, isoToday, num, plural, sum, gone, toLeave } from './lib.js'
 import { Tabs } from './nav.jsx'
 import Handover from './Handover.jsx'
+import { OrderPanel } from './Orders.jsx'
 import { BreakBanner } from './Breaks.jsx'
 import './Orders.css'
 
@@ -55,6 +56,7 @@ export default function Pack() {
   const products = useResource(keys.products).data?.items ?? NONE
   const [state, flip] = useTicks(day, key, d?.ticks ?? NONE)
   const [hand, setHand] = useState(null)
+  const [panel, setPanel] = useState(null)                     // the order opened from its stop, to change or move it
   const list = days.includes(day) ? days : [day, ...days].sort()
   const missing = d ? d.orders.filter((o) => !o.lines.length) : NONE
   const guessed = d ? d.orders.filter((o) => o.is_estimate) : NONE
@@ -115,11 +117,13 @@ export default function Pack() {
                   <div className="stop-do noprint">
                     {gone(o) && <Tag tone="blue" icon="check">{o.shop_stock ? 'Left at shop' : 'Delivered'}</Tag>}
                     {open && full && <><Btn className="small" kind="tone" icon="deliver" onClick={() => deliver([full]).then(() => load(key))}>{o.shop_stock ? 'Mark left' : 'Mark delivered'}</Btn><Btn className="small" icon="edit" onClick={() => setHand(o.id)}>Short or missed</Btn></>}
-                    <span className="grow" />
+                    <span className="stop-icons">
                     {customers.length > 1 && <><button type="button" className="icon-btn" disabled={at === 0} onClick={() => move(o.customer_id, -1)}><Icon name="down" className="flip" label={`${o.customer}: earlier in the run`} /></button>
                       <button type="button" className="icon-btn" disabled={at === customers.length - 1} onClick={() => move(o.customer_id, 1)}><Icon name="down" label={`${o.customer}: later in the run`} /></button></>}
                     {where && <a className="icon-btn" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(where)}`} target="_blank" rel="noreferrer"><Icon name="pin" label={`Map to ${o.customer}`} /></a>}
+                    <button type="button" className="icon-btn" onClick={() => setPanel(o.id)}><Icon name="edit" label={`Open ${o.customer}'s order`} /></button>
                     <Link className="icon-btn" to={`/orders/${o.id}/delivery-note`}><Icon name="note" label={`Delivery note for ${o.customer}`} /></Link>
+                    </span>
                   </div>
                 </li>
               )
@@ -127,6 +131,7 @@ export default function Pack() {
           </Panel>
         </div>
       </>}
+      {panel && <OrderPanel id={panel} onClose={() => { setPanel(null); load(key) }} />}
       {orders.filter((o) => o.id === hand).map((o) => <Handover key={o.id} o={o} onClose={() => { setHand(null); load(key) }} />)}
     </>
   )

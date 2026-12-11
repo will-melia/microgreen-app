@@ -208,6 +208,8 @@ router.post('/orders', async (req, res) => {
         [req.auth.userId, o.id, await productOf(c, req.auth.userId, l), l.crop_id ?? null, l.qty_ordered, unit, price, l.notes ?? null])
       await logLineCost(c, req.auth.userId, nl.id)                 // what this line costs, written down now
     }
+    // added for a day already booked off: you were told, so it is going
+    await c.query(`update orders o set break_choice = 'keep' where o.id = $1 and o.user_id = $2 and ${inBreak('o')}`, [o.id, req.auth.userId])
     return o.id
   })
   res.status(201).json({ ok: true, id: out, order: await loadOrder(req.db, req.auth.userId, out) })

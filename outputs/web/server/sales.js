@@ -127,8 +127,10 @@ router.put('/standing-orders', async (req, res) => {
   const asked = b.cycle == null || b.cycle === '' ? 'every' : oneOf(b.cycle, ['every', 'fortnight', 'week1', 'week2'], 'Which weeks')
   const firstOn = asked === 'fortnight' ? date(b.first_on, 'First delivery') : null
   const endsOn = optDate(b.ends_on, 'End date')
+  const startsOn = optDate(b.starts_on, 'Start date')
   const today = todayIso()
   if (endsOn && endsOn < today) throw new HttpError(400, 'The end date has already passed.')
+  if (endsOn && startsOn && endsOn < startsOn) throw new HttpError(400, 'The end date is before the start date.')
   if (!Array.isArray(b.lines) || b.lines.length > 100) throw new HttpError(400, 'A standing order can have up to 100 products.')
   const lines = b.lines.map((l) => ({ product: idOf(l?.product_id, 'product'), qty: int(l?.qty, 'Quantity', { min: 1, max: 100000 }) }))
   if (new Set(lines.map((l) => l.product)).size !== lines.length) throw new HttpError(400, 'The same product is on this standing order twice. Use one line and change its quantity.')
@@ -149,10 +151,13 @@ router.put('/standing-orders', async (req, res) => {
       [uid, customerId, was.weekday, was.cycle, today])
     const stays = was.weekday === weekday && was.cycle === cycle
     const until = 'ends_on' in b ? endsOn : had.find((h) => h.valid_to)?.valid_to ?? null
+    // a start date still to come is kept when only the amounts change
+    const from = 'starts_on' in b ? (startsOn && startsOn > today ? startsOn : today)
+      : had.length && had.every((h) => h.valid_from > today) ? had.map((h) => h.valid_from).sort()[0] : today
     const done = new Set()
     for (const h of had) {
       const want = lines.find((l) => l.product === h.product_id)
-      if (stays && want && want.qty === h.qty && h.valid_to === until && h.valid_from <= today && !done.has(want.product)) { done.add(want.product); continue }
+      if (stays && want && want.qty === h.qty && h.valid_to === until && (from === today ? h.valid_from <= today : h.valid_from === from) && !done.has(want.product)) { done.add(want.product); continue }
       if (h.valid_from >= today) await c.query('delete from customer_rota where id = $1 and user_id = $2', [h.id, uid])
       else await c.query('update customer_rota set valid_to = $3::date - 1 where id = $1 and user_id = $2', [h.id, uid, today])
     }
@@ -165,7 +170,7 @@ router.put('/standing-orders', async (req, res) => {
         [uid, customerId, l.product, weekday, cycle, today])
       if (clash) throw new HttpError(409, `${cu.name} already has ${p.name} on standing order for ${DAY_NAMES[weekday]}. Change it there instead.`)
       await c.query('insert into customer_rota (user_id, customer_id, product_id, weekday, cycle, qty, unit, valid_from, valid_to) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
-        [uid, customerId, l.product, weekday, cycle, l.qty, 'each', today, until])
+        [uid, customerId, l.product, weekday, cycle, l.qty, 'each', from, until])
     }
     return { cycle }
   })

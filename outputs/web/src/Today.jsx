@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { HOW, deliver, harvest, orderWords, pay, resetSow, useOwed, useShelf, useSowPlan } from './actions.jsx'
-import { cutParts, forOrders, plannedTray } from './planned.js'
+import { Link, useSearchParams } from 'react-router-dom'
+import { HOW, deliver, orderWords, outcome, pay, resetSow, useOwed, useShelf, useSowPlan } from './actions.jsx'
+import { batchState, batchesOn, cutParts, forOrders, plannedTray } from './planned.js'
 import { useDayMoves, usualDays } from './days.js'
 import MoveDay, { Moved, toDeliver } from './MoveDay.jsx'
 import SowRow, { sowRows } from './SowRow.jsx'
@@ -17,18 +17,22 @@ import PastDay from './PastDay.jsx'
 import MoveOrder, { canMove as movable } from './MoveOrder.jsx'
 import { keys, useResource } from './data.jsx'
 import { Btn, Head, More, Stepper, Tag, Tick, Wait, tryTo } from './kit.jsx'
-import { NONE, addDays, daysBetween, fmt, fmtDay, fmtLong, grams, isoToday, midDay, money, money0, num, numOrNull, plural, sum, gone, toLeave } from './lib.js'
+import { NONE, addDays, daysBetween, fmt, fmtDay, fmtLong, grams, isoToday, midDay, money, money0, num, numOrNull, plural, sum, gone, toLeave, groupBy } from './lib.js'
+import { WeekTag, useTags } from './WeekTag.jsx'
 import './Today.css'
 
 // Everything there is to do, in one look: sow, harvest, deliver, get paid. One tap does it, Undo puts it back. Tap another day to see what is coming, or go back over the last 7 days.
 export default function Today() {
   const today = isoToday()
-  const [day, setDay] = useState(today)
+  const [query] = useSearchParams()                                // /today?day=2026-12-14, from a day on the Home page
+  const asked = query.get('day')
+  const [day, setDay] = useState(asked && /^\d{4}-\d\d-\d\d$/.test(asked) && asked >= addDays(today, -7) && asked <= addDays(today, 6) ? asked : today)
   const [open, setOpen] = useState(null)                           // { order }, { tray } or { owed }
   const [hand, setHand] = useState(null)                           // the order being recorded as short or missed
   const [move, setMove] = useState(null)                           // 'sow', 'harvest' or 'deliver': change the day of the one shown
   const [moving, setMoving] = useState(null)                       // the one order being moved to another day
   const [typed, setTyped] = useState({})                           // what has been changed on each row to sow
+  const [cutTyped, setCutTyped] = useState({})                     // the same for each row to cut, so "All cut" uses it
   const moves = useDayMoves()
   const trials = useResource(keys.trials).data?.items ?? NONE
   const trialTrays = useResource('/api/experiment-trays').data?.items ?? NONE
@@ -47,24 +51,28 @@ export default function Today() {
 
   const on = (d) => ({
     sow: plan.rows.filter((r) => r.day === d),
-    harvest: (cutDays.find((x) => x.date === d)?.items ?? NONE).filter((i) => i.suggested > 0),
+    harvest: (cutDays.find((x) => x.date === d)?.items ?? NONE).filter((i) => i.suggested > 0 || i.part_g > 0),
     deliver: orders.filter((o) => (o.status !== 'cancelled' || o.missed_at) && !o.shop_bill_for && (o.delivery_date === d || (d === today && o.delivery_date < d && (o.status === 'confirmed' || toLeave(o))))),
   })
   const D = on(day)
   // the harvest of this day, in three kinds that are never added together: trays the orders need, trays that are only on their last cutting day, and
   // ready trays that can wait. Plus what there is not enough of. Nothing at all on a day you do not harvest on.
-  const cutDay = cutDays.find((x) => x.date === day), nextCut = cutDays.find((x) => x.date > day && x.items.some((i) => forOrders(i) > 0))
+  const cutDay = cutDays.find((x) => x.date === day), nextCut = cutDays.find((x) => x.date > day && x.items.some((i) => forOrders(i) > 0 || i.part_g > 0))
   const items = cutDay?.items ?? NONE
   // each row's number is what the orders take, so it follows the deliveries. Trays only there for their last day are listed apart
-  const wanted = !cutSet ? D.harvest : D.harvest.filter((i) => forOrders(i) > 0 || i.needed === null)
+  const wanted = !cutSet ? D.harvest : D.harvest.filter((i) => forOrders(i) > 0 || i.part_g > 0 || i.needed === null)
     .map((i) => (i.needed === null ? i : { ...i, suggested: forOrders(i), spare: 0, parts: cutParts(i).map((p) => ({ ...p, trays: p.ordered })) }))
   const lastDay = !cutSet ? NONE : D.harvest.filter((i) => i.needed !== null && i.spare > 0)
-    .map((i) => ({ ...i, suggested: i.spare, deliveries: NONE, needed: 0, short: 0, harvested: 0, parts: cutParts(i).map((p) => ({ ...p, trays: p.trays - p.ordered })) }))
+    .map((i) => ({ ...i, suggested: i.spare, deliveries: NONE, needed: 0, short: 0, harvested: 0, part_g: 0, parts: cutParts(i).map((p) => ({ ...p, trays: p.trays - p.ordered, part_g: 0 })) }))
   const kept = items.filter((i) => i.kept > 0)
-  const spare = items.filter((i) => !i.suggested && i.available > 0), noneLeft = cutSet ? items.filter((i) => !i.available && i.short > 0) : NONE
-  const noCut = !cutSet ? 'Nothing is ready' : !cutDay ? (nextCut ? `No harvest day. Next for orders ${midDay(nextCut.date)}` : 'No harvest day') : items.some((i) => i.harvested > 0) && !items.some((i) => i.short > 0) ? 'Orders are cut' : now ? 'No orders need cutting today' : `No orders to cut ${midDay(day)}`
-  const free = freeStock(cutDays, shelf.rows, day)
-  const cutRow = (i) => <HarvestRow key={`${i.crop_id}|${i.suggested}|${i.available}`} i={i} day={day} cutSet={cutSet} shelf={shelf.rows} onOpen={() => { const t = plannedTray(shelf.rows, i, day); if (t) setOpen({ tray: t }) }} />
+  // once every order it was for has gone, there is nothing left to say about it
+  const waiting = (i) => !i.deliveries.length || orders.some((o) => i.deliveries.includes(o.delivery_date) && !gone(o) && o.status !== 'cancelled')
+  const spare = items.filter((i) => !i.suggested && !i.part_g && i.available > 0), noneLeft = cutSet ? items.filter((i) => !i.available && i.short > 0 && waiting(i)) : NONE
+  const noCut = !cutSet ? 'Nothing is ready' : !cutDay ? (nextCut ? `No harvest day. Next for orders ${midDay(nextCut.date)}` : 'No harvest day') : items.some((i) => i.harvested > 0 || i.snipped_g > 0) && !items.some((i) => i.short > 0) ? 'Orders are cut' : now ? 'No orders need cutting today' : `No orders to cut ${midDay(day)}`
+  const onShelf = [...new Map(shelf.rows.map((r) => [r.crop_id, r.crop_name]))].sort((a, b) => a[1].localeCompare(b[1]))
+  const openBatch = (g) => setOpen({ tray: { g } })
+  const cutKey = (i) => `${day}|${i.crop_id}|${i.suggested}|${i.available}|${i.part_g}`
+  const cutRow = (i) => <HarvestRow key={cutKey(i)} st={cutTyped[cutKey(i)]} onChange={(patch) => setCutTyped((all) => ({ ...all, [cutKey(i)]: { ...all[cutKey(i)], ...patch } }))} i={i} day={day} cutSet={cutSet} shelf={shelf.rows} onOpen={() => { const t = plannedTray(shelf.rows, i, day); if (t) setOpen({ tray: t }) }} />
   const toGo = D.deliver.filter((o) => !gone(o) && o.status !== 'cancelled')
   const ready = toGo.filter((o) => o.status === 'confirmed' || toLeave(o))           // a draft is waiting for a price, so "All done" leaves it
   const due = owed.filter((o) => o.due_on <= today), later = owed.filter((o) => o.due_on > today)
@@ -88,7 +96,7 @@ export default function Today() {
   }
   const moveBtn = (kind) => canMove[kind] && <button type="button" className="lane-add" onClick={() => setMove(kind)}><Icon name="calendar" />Change day</button>
   // trays in this harvest that are part of a running trial: their weights are wanted one way at a time
-  const cutIds = new Set((cutDay?.items ?? NONE).filter((i) => i.suggested > 0).flatMap((i) => i.parts.filter((p) => p.trays > 0).map((p) => p.planting_id)))
+  const cutIds = new Set((cutDay?.items ?? NONE).filter((i) => i.suggested > 0 || i.part_g > 0).flatMap((i) => i.parts.filter((p) => p.trays > 0 || p.part_g > 0).map((p) => p.planting_id)))
   const inTrial = trials.filter((t) => t.status === 'running' && trialTrays.some((x) => x.experiment_id === t.id && cutIds.has(x.planting_id)))
 
   return (
@@ -104,7 +112,7 @@ export default function Today() {
         {[0, 1, 2, 3, 4, 5, 6].map((n) => {
           const d = addDays(today, back ? n - 7 : n)
           const x = back ? null : { ...on(d), deliver: on(d).deliver.filter((o) => o.status !== 'cancelled' && (n > 0 || !gone(o))) }
-          const c = back ? [] : [['sow', sum(x.sow, (r) => r.trays), 'trays to sow'], ['harvest', sum(x.harvest, cutSet ? forOrders : (r) => r.suggested), cutSet ? 'trays to cut for orders' : 'trays to harvest'], ['deliver', x.deliver.length, 'deliveries']]
+          const c = back ? [] : [['sow', sum(x.sow, (r) => r.trays), 'trays to sow'], ['harvest', sum(x.harvest, cutSet ? (r) => forOrders(r) || (r.part_g > 0 ? 1 : 0) : (r) => r.suggested), cutSet ? 'trays to cut for orders' : 'trays to harvest'], ['deliver', x.deliver.length, 'deliveries']]
           return (
             <button key={d} type="button" className={d === day ? 'on' : ''} aria-pressed={d === day} onClick={() => setDay(d)} title={back ? `${fmtLong(d)}, in the past` : c.filter((i) => i[1]).map((i) => `${i[1]} ${i[2]}`).join(', ') || 'Nothing planned'}>
               <span>{d === today ? 'Today' : fmt(d, { weekday: 'short' })}</span><b>{fmt(d, { day: 'numeric' })}</b>
@@ -118,17 +126,18 @@ export default function Today() {
       {past && <p className="past-note"><Icon name="history" /><span><b>This is the past: {daysBetween(day, today) === 1 ? 'yesterday' : `${daysBetween(day, today)} days ago`}.</b> What was recorded that day.</span><button type="button" className="textlink" onClick={toToday}>Back to today</button></p>}
       {past && <PastDay day={day} onOpen={setOpen} onMove={setMoving} />}
 
-      {!past && (soak.length > 0 || uncover.length > 0 || (now && (noPrice.length > 0 || estimates.length > 0 || plan.missing?.rota_anchor))) && (
+      {!past && (soak.length > 0 || uncover.length > 0 || (now && (noPrice.length > 0 || estimates.length > 0 || plan.uncovered?.length > 0 || plan.missing?.rota_anchor))) && (
         <ul className="hints">
           {soak.length > 0 && <li><Icon name="drop" /><span><b>Soak {now ? 'tonight' : 'this evening'}</b> {soak.map((r) => `${shortName(r.crop_name)}${r.seed_g ? ` ${grams(r.seed_g)}` : ''}`).join(', ')}</span></li>}
           {uncover.length > 0 && <li><Icon name="today" /><span><b>Into the light</b> {uncover.map((g) => `${shortName(g.crop_name)} × ${g.trays_remaining}`).join(', ')}</span></li>}
+          {now && plan.uncovered?.length > 0 && <li className="warn"><Icon name="alert" /><span><b>Not enough growing</b> {some([...groupBy(plan.uncovered, (u) => u.crop_name)].map(([name, list]) => `${shortName(name)} for ${[...new Set(list.flatMap((u) => u.deliveries))].sort().map(fmtDay).join(' and ')}`))}</span><Link to="/trays/to-sow">See</Link></li>}
           {now && noPrice.length > 0 && <li className="warn"><Icon name="tag" /><span><b>Orders with no price</b> {toPrice.slice(0, 3).map((o) => <button key={o.id} type="button" className="hint-do" onClick={() => setOpen({ order: o.id })}>{o.customer_name}, {fmtDay(o.delivery_date)}</button>)}{toPrice.length > 3 && `and ${toPrice.length - 3} more`}</span></li>}
           {now && estimates.length > 0 && <li className="warn"><Icon name="note" /><span><b>Estimates to confirm</b> {some(estimates.map((o) => `${o.customer_name} ${fmtDay(o.delivery_date)}`))}</span><Link to="/orders">Orders</Link></li>}
         </ul>
       )}
 
       {!past && <BreakBanner from={day} to={now ? addDays(day, 13) : day} />}
-      {now && <HeldTrays onOpen={(p) => { const t = shelf.rows.find((r) => r.ids.includes(p.id)); if (t) setOpen({ tray: t }) }} />}
+      {now && <HeldTrays onOpen={(p) => { const t = shelf.rows.find((r) => r.ids.includes(p.id)); if (t) setOpen({ tray: { g: t } }) }} />}
       {!past && loading && <Wait res={loading} />}
       {!past && !loading && (
         <div className="lanes">
@@ -140,15 +149,22 @@ export default function Today() {
             {D.sow.map((r) => <SowRow key={keyOf(r)} r={r} now={now} st={typed[keyOf(r)]} onChange={setRow(r)} />)}
           </Lane>
 
-          <Lane tone="harvest" icon="harvest" title="Harvest" n={cutSet ? `${num(sum(wanted, forOrders))} for orders` : plural(sum(wanted, (i) => i.suggested), 'tray')} count={wanted.length} none={noCut}
-            note={moved('harvest') && <Moved kind="harvest" day={day} />}
-            more={(kept.length > 0 || lastDay.length > 0 || spare.length > 0 || noneLeft.length > 0 || inTrial.length > 0 || free.total > 0) && <>
+          <Lane tone="harvest" icon="harvest" title="Harvest" all={now && wanted.filter(canCut).length > 1 && <Btn className="small" kind="tone" icon="check" onClick={async () => { for (const i of wanted.filter(canCut)) if (!(await recordCut(i, cutTyped[cutKey(i)]))) break }}>All cut</Btn>} n={cutSet ? [sum(wanted, forOrders) > 0 && `${num(sum(wanted, forOrders))}\u00a0for\u00a0orders`, wanted.some((i) => i.part_g > 0) && `${wanted.filter((i) => i.part_g > 0).length}\u00a0to\u00a0snip`].filter(Boolean).join(' · ') : plural(sum(wanted, (i) => i.suggested), 'tray')} count={wanted.length} none={noCut}
+            note={(moved('harvest') || (!now && cutDay)) && <>{moved('harvest') && <Moved kind="harvest" day={day} />}{!now && cutDay && <p>A forecast: it counts on the cuts planned before {midDay(day)} happening.</p>}</>}
+            more={(kept.length > 0 || lastDay.length > 0 || spare.length > 0 || noneLeft.length > 0 || inTrial.length > 0 || onShelf.length > 0) && <>
               {inTrial.length > 0 && <p className="lane-moved">Trial trays: weigh each way under <Link to="/crops/trials">Trials</Link> ({inTrial.map((t) => t.title).join('; ')})</p>}
-              {noneLeft.length > 0 && <p className="lane-short"><Icon name="alert" /><span><b>None ready</b> {noneLeft.map((i) => `${shortName(i.crop_name)} (${plural(i.short, 'tray')} needed)`).join(', ')}</span></p>}
+              {noneLeft.map((i) => (
+                <div key={i.crop_id} className="lane-gap">
+                  <p className="lane-short"><Icon name="alert" /><span><b>{shortName(i.crop_name)}: no tray to cut {now ? 'today' : midDay(day)}</b>{i.g_per_tray ? ` Orders need ${grams(i.grams_needed)}; a tray gives about ${grams(i.g_per_tray)}.` : ` ${plural(i.short, 'tray')} needed.`}</span></p>
+                  <Batches list={batchesOn(shelf.rows, i.crop_id, day)} day={day} onOpen={openBatch} />
+                </div>
+              ))}
               {kept.length > 0 && <p className="lane-moved">Kept for moved deliveries: {kept.map((i) => `${plural(i.kept, 'tray')} of ${shortName(i.crop_name)}`).join(', ')}</p>}
-              {cutSet && free.total > 0 && <p className="muted lane-stock"><b>{plural(free.total, 'other ready tray')}</b>{free.words && `: ${free.words}`}. {free.held ? `${free.held} of them are held for later orders.` : 'None are held for later orders.'}</p>}
               {lastDay.length > 0 && <><p className="lane-moved"><b>Last cutting day, not ordered ({sum(lastDay, (i) => i.suggested)})</b></p><ul className="rows">{lastDay.map(cutRow)}</ul></>}
               {spare.length > 0 && <More label={`Ready, can wait (${sum(spare, (i) => i.available)})`}><ul className="rows">{spare.map(cutRow)}</ul></More>}
+              {onShelf.length > 0 && <More label="Every batch: what is ready and what is not">
+                {onShelf.map(([id, name]) => <div key={id} className="batch-crop"><b>{shortName(name)}</b><Batches list={batchesOn(shelf.rows, id, day)} day={day} onOpen={openBatch} /></div>)}
+              </More>}
             </>}>
             {wanted.map(cutRow)}
           </Lane>
@@ -209,7 +225,7 @@ export function OrderArt({ o, size = 44 }) {
 function Lane({ tone, icon, title, n, count, none, all, extra, more, note, children }) {
   return (
     <section className={`lane tone-${tone}${count || more || note ? '' : ' quiet'}`}>
-      <header><span className="lane-i"><Icon name={icon} /></span><h2>{title}</h2>{count > 0 && <span className="lane-n">{n}</span>}<span className="lane-do">{all}</span></header>
+      <header><span className="lane-i"><Icon name={icon} /></span><span className="lane-t"><h2>{title}</h2>{count > 0 && <span className="lane-n">{n}</span>}</span><span className="lane-do">{all}</span></header>
       {note && <div className="lane-note">{note}</div>}
       {count > 0 ? <ul className="rows">{children}</ul> : <p className="lane-none">{none}</p>}
       {more && <div className="lane-more">{more}</div>}
@@ -218,31 +234,24 @@ function Lane({ tone, icon, title, n, count, none, all, extra, more, note, child
   )
 }
 
-/**
- * The ready trays this day's orders do not take: how many of them the plan is holding for later orders, and their normal ready dates
- * ("36 normally ready by Thu 10 Dec, 18 not until Fri 11 Dec").
- */
-function freeStock(days, shelf, day) {
-  const items = days.find((d) => d.date === day)?.items ?? NONE
-  const due = new Map(shelf.flatMap((r) => r.parts.map((p) => [p.id, r.due])))
-  const later = new Map()                                                      // planting id -> trays of it ordered for a later day
-  for (const d of days) if (d.date > day) for (const i of d.items) for (const p of cutParts(i)) later.set(p.planting_id, (later.get(p.planting_id) ?? 0) + p.ordered)
-  const by = new Map()
-  let held = 0
-  for (const i of items) {
-    for (const p of cutParts(i)) {
-      const n = p.available - p.ordered, d = due.get(p.planting_id)
-      if (n <= 0 || !d) continue
-      held += Math.min(n, later.get(p.planting_id) ?? 0)
-      const k = d <= day ? day : d
-      by.set(k, (by.get(k) ?? 0) + n)
-    }
-  }
-  const list = [...by].sort((a, b) => a[0].localeCompare(b[0]))
-  return {
-    total: sum(list, ([, n]) => n), held,
-    words: list.map(([d, n]) => (d === day ? `${n} normally ready by ${fmtDay(d)}` : `${n} not until ${fmtDay(d)} (early if cut now)`)).join(', '),
-  }
+/** Batches of one crop, one line each: when it was sown, how many trays, and whether it is ready. */
+function Batches({ list, day, onOpen }) {
+  const tagFor = useTags()
+  return (
+    <ul className="batches">
+      {list.map((b) => {
+        const st = batchState(b, day, isoToday())
+        return (
+          <li key={b.sown}><button type="button" onClick={() => onOpen(b.row)}>
+            <WeekTag tag={tagFor(b.row.crop_id, b.sown, b.due)} />
+            <span>Sown {fmtDay(b.sown)} · {plural(b.left || b.onShelf, 'tray')}{b.snipped > 0 && b.left > 0 ? `, ${grams(b.snipped)} cut from one` : ''}</span>
+            <em className={st.tone}>{st.label}</em>
+            {st.more && <small>{st.more}</small>}
+          </button></li>
+        )
+      })}
+    </ul>
+  )
 }
 
 /** "Thursday’s orders", "today and tomorrow’s orders" */
@@ -258,31 +267,58 @@ function reason(i, day, cutSet) {
   return why
 }
 
+/** A planned cut as it stands on screen: what was changed or typed, else what the plan says. */
+function cutValues(i, st = {}) {
+  const n = st.n ?? i.suggested, of = st.of ?? null
+  return { n, w: st.w ?? '', of, snip: st.snip ?? (i.part_g > 0 ? i.part_g : ''), weighed: of && of < Number(n) ? of : Number(n) || 0 }       // never more weighed than harvested
+}
+const canCut = (i) => i.suggested > 0 || i.part_g > 0
+function recordCut(i, st) {
+  const { n, w, snip, weighed } = cutValues(i, st)
+  if (!(n > 0) && !(Number(snip) > 0)) return true
+  return outcome({ crop_name: i.crop_name, ids: i.parts.map((p) => p.planting_id) }, {
+    harvested: n > 0 ? { trays: n, weight: numOrNull(w), weighed } : null,
+    snips: Number(snip) > 0 ? [{ planting_id: i.parts.find((p) => p.part_g > 0).planting_id, grams: Number(snip) }] : NONE,
+  })
+}
+
 /**
  * One crop on one harvest day: how many trays of it, and why. Change the number or type the weight if you like (of all the trays, or of one;
  * "each tray" opens a box for every tray), then tick. The tick works without a weight.
  */
-function HarvestRow({ i, day, cutSet, shelf, onOpen }) {
-  const [w, setW] = useState('')
-  const [n, setN] = useState(i.suggested)
-  const [of, setOf] = useState(null)                               // how many trays were weighed; null = all of them
-  const weighed = of && of < Number(n) ? of : Number(n) || 0       // never more than are harvested, whatever the stepper says
+function HarvestRow({ i, day, cutSet, shelf, onOpen, st, onChange }) {
+  const { n, w, snip, weighed } = cutValues(i, st)
+  const setN = (v) => onChange({ n: v }), setW = (v) => onChange({ w: v }), setOf = (v) => onChange({ of: v }), setSnip = (v) => onChange({ snip: v })
+  const snipOnly = i.part_g > 0 && !i.suggested
   const now = day === isoToday(), name = shortName(i.crop_name)
   const about = i.g_per_tray && n > 0 ? Math.round(i.g_per_tray * n) : null
-  const cutting = new Set(i.parts.filter((p) => p.trays > 0).map((p) => p.planting_id))
-  const early = shelf.filter((r) => r.due > day && r.ids.some((id) => cutting.has(id))).map((r) => r.due).sort()[0]       // cut before its normal ready date
+  const tagFor = useTags()
+  // which batches to take them from (oldest first), and which of those are not fully grown yet
+  const from = [...groupBy(i.parts.filter((p) => (i.suggested > 0 || i.part_g > 0 ? p.trays > 0 || p.part_g > 0 : p.available > 0)), (p) => p.sown_on)].map(([sown, ps]) => {
+    const row = shelf.find((r) => ps.some((p) => r.ids.includes(p.planting_id))), due = row?.due
+    return { sown, tag: tagFor(i.crop_id, sown, due), had: row?.snipped ?? 0, take: sum(ps, (p) => p.trays), snip: sum(ps, (p) => p.part_g ?? 0), there: sum(i.parts.filter((p) => p.sown_on === sown), (p) => p.available), early: due && due > day ? due : null }
+  })
+  const record = () => recordCut(i, st)
+  const had = sum(from, (b) => (b.take > 0 ? b.had : 0))     // grams already snipped from a tray being finished: the app adds them to its weight
   return (
     <li className={now ? 'cut' : ''}>
       <button type="button" className="rowhit" onClick={onOpen}>
         <CropArt id={i.crop_id} />
-        <span className="grow"><b>{name}</b><small>{[`${i.suggested && i.suggested < i.available ? `${i.suggested} of ` : ''}${plural(i.available, 'tray')}`, reason(i, day, cutSet), early && `early: normally ready ${fmtDay(early)}`].filter(Boolean).join(' · ')}{about && !now ? ` · about ${grams(about)}` : ''}</small></span>
+        <span className="grow"><b>{name}</b><small>{[reason(i, day, cutSet), about && !now && `about ${grams(about)}`].filter(Boolean).join(' · ')}</small>
+          {from.map((b) => <span key={b.sown} className="from"><WeekTag tag={b.tag} /> Sown {fmtDay(b.sown)}: {[b.take > 0 && `cut ${b.take} of ${plural(b.there, 'tray')}`, b.snip > 0 && `snip ${grams(b.snip)}, that tray stays`].filter(Boolean).join(' · ') || plural(b.there, 'tray')}{b.early && <i> · early, ready {fmtDay(b.early)}</i>}</span>)}</span>
         {!now && i.suggested > 0 && <span className="qty"><b>{i.suggested}</b>{i.suggested === 1 ? 'tray' : 'trays'}</span>}
+        {!now && snipOnly && <span className="qty"><b>{grams(i.part_g)}</b>snip</span>}
       </button>
       {now && <span className="cut-do">
-        <Stepper small value={n} min={0} max={i.available} label={`trays of ${name} to harvest`} onChange={setN} />
-        <span className="weigh" title="Weight, if you have it"><input type="number" inputMode="decimal" min="0" placeholder={about ? `${about} g` : 'g'} aria-label={`Weight of ${name} in grams`} value={w} onChange={(e) => setW(e.target.value)} />
-          {w !== '' && n > 1 && <select aria-label="How many trays that is the weight of" value={weighed} onChange={(e) => (e.target.value === 'each' ? onOpen() : setOf(Number(e.target.value)))}><option value={n}>all {n}</option><option value={1}>1 tray</option><option value="each">each tray…</option></select>}</span>
-        <Tick tone="harvest" label={`${name}: ${plural(Number(n) || 0, 'tray')} harvested`} disabled={!(n > 0)} onDo={() => harvest({ crop_name: i.crop_name, ids: i.parts.map((p) => p.planting_id) }, { trays: n, weight: numOrNull(w), weighed })} />
+        {!snipOnly && <>
+          <Stepper small value={n} min={0} max={i.available} label={`trays of ${name} to harvest`} onChange={setN} />
+          <span className="weigh" title={had ? 'Weigh what is on the tray now: what was snipped before is added for you' : 'Weight, if you have it'}><input type="number" inputMode="decimal" min="0" placeholder={about ? `${Math.max(0, about - had)} g` : 'g'} aria-label={`Weight of ${name} in grams`} value={w} onChange={(e) => setW(e.target.value)} />
+            {w !== '' && n > 1 && <select aria-label="How many trays that is the weight of" value={weighed} onChange={(e) => (e.target.value === 'each' ? onOpen() : setOf(Number(e.target.value)))}><option value={n}>all {n}</option><option value={1}>1 tray</option><option value="each">each tray…</option></select>}{had > 0 && <small>+{grams(had)} snipped</small>}</span>
+        </>}
+        <span className="cut-end">
+          {i.part_g > 0 && <span className="weigh snip" title="Grams cut from a tray that stays"><span>{snipOnly ? 'Snip' : '+ snip'}</span><input type="number" inputMode="decimal" min="0" aria-label={`Grams of ${name} snipped`} value={snip} onChange={(e) => setSnip(e.target.value)} /> g</span>}
+          <Tick tone="harvest" label={snipOnly ? `${name}: ${grams(Number(snip) || 0)} snipped` : `${name}: ${plural(Number(n) || 0, 'tray')} harvested`} disabled={!(n > 0) && !(Number(snip) > 0)} onDo={record} />
+        </span>
       </span>}
     </li>
   )

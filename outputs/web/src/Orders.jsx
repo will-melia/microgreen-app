@@ -309,9 +309,10 @@ function OneOrder({ o, onClose }) {
 }
 
 /** The invoice gets its number the first time it is opened. */
-export function Invoice({ o, small }) {
+/** `short` drops the invoice number, for narrow places where it would squash what sits beside it. */
+export function Invoice({ o, small, short }) {
   const cls = `btn${small ? ' small' : ''}`
-  if (o.invoice_ref) return <Link className={cls} to={`/orders/${o.id}/invoice`}><Icon name="invoice" /><span>{small ? o.invoice_ref : `Invoice ${o.invoice_ref}`}</span></Link>
+  if (o.invoice_ref) return <Link className={cls} to={`/orders/${o.id}/invoice`}><Icon name="invoice" /><span>{short ? 'Invoice' : small ? o.invoice_ref : `Invoice ${o.invoice_ref}`}</span></Link>
   return <Link className={cls} to={`/orders/${o.id}/invoice`} onClick={() => tryTo(() => write(`/api/orders/${o.id}/invoice`, {}, CHANGES.orders))}><Icon name="invoice" /><span>Invoice</span></Link>
 }
 

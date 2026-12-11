@@ -174,7 +174,7 @@ function Debts({ rows, orders, onOpen }) {
   const [all, setAll] = useState(false)
   return (
     <>
-      <ul className="rows tight">{(all || rows.length < 5 ? rows : rows.slice(0, 3)).map((r) => { const ord = orders.find((x) => x.id === r.id); return <li key={r.id}><button type="button" className="rowhit" onClick={() => onOpen(r.id)}><span className="grow"><b>{fmtDay(r.delivery_date)}</b></span><span className="mono">{money(r.balance_owed)}</span></button>{ord && <Invoice o={ord} small />}</li> })}</ul>
+      <ul className="rows tight">{(all || rows.length < 5 ? rows : rows.slice(0, 3)).map((r) => { const ord = orders.find((x) => x.id === r.id); return <li key={r.id}><button type="button" className="rowhit" onClick={() => onOpen(r.id)}><span className="grow"><b>{fmtDay(r.delivery_date)}</b></span><span className="mono">{money(r.balance_owed)}</span></button>{ord && <Invoice o={ord} small short />}</li> })}</ul>
       {!all && rows.length > 4 && <button type="button" className="textlink" onClick={() => setAll(true)}>{rows.length - 3} more</button>}
     </>
   )
