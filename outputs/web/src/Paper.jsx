@@ -1,7 +1,9 @@
 import { Link, useParams } from 'react-router-dom'
-import { api } from './auth.jsx'
+import { useSoldProducts } from './actions.jsx'
+import Icon from './art/icons.jsx'
 import { keys, useResource } from './data.jsx'
-import { NONE, Status, addDays, day10, fmt, gbp, num } from './ui.jsx'
+import { Btn, Wait } from './kit.jsx'
+import { NONE, addDays, day10, fmt, money, num } from './lib.js'
 
 // The paperwork for one order: an invoice (with prices and how to pay) or a delivery note (no prices). Uses the browser's own print,
 // which can also save a PDF.
@@ -12,35 +14,34 @@ export default function Paper({ kind }) {
   const orderR = useResource(`/api/orders/${id}`)
   const customersR = useResource(keys.customers)
   const settingsR = useResource(keys.settings)
-  const productsR = useResource(keys.products)
-  const profile = useResource('/api/onboarding', () => api('/api/onboarding')).data
+  const sold = useSoldProducts()
+  const profile = useResource(keys.me).data
   const o = orderR.data?.order
-  if (!o) return <div className="dash"><Status res={orderR} /><p><Link to="/orders">Back to orders</Link></p></div>
+  if (!o) return <div className="stack"><Wait res={orderR} /><p><Link to="/orders">Back to orders</Link></p></div>
 
   const farm = profile?.farm
   const c = (customersR.data?.items ?? NONE).find((x) => x.id === o.customer_id)
   const s = settingsR.data?.settings
-  const products = productsR.data?.items ?? NONE
   const invoice = kind === 'invoice'
   const issued = day10(o.invoiced_on)
   const due = invoice && c?.payment_days != null ? addDays(o.delivery_date, c.payment_days) : null      // same rule as “Waiting to be paid” on the Sales page
   const done = o.status === 'delivered'
   const qty = (l) => (done && l.qty_delivered != null ? l.qty_delivered : l.qty_ordered)
   const anyBack = o.lines.some((l) => l.qty_returned > 0)
-  const inside = (l) => products.find((p) => p.id === l.product_id)
+  const inside = (l) => sold(l.product_id)
   const bad = o.status === 'draft' || o.status === 'cancelled'
 
   return (
     <div className="paper-wrap">
       <div className="paper-bar noprint">
-        <Link to="/orders">← Orders</Link>
-        <span style={{ flex: 1 }} />
-        {invoice ? <Link to={`/orders/${id}/delivery-note`}>Delivery note</Link> : !bad && o.invoice_ref && <Link to={`/orders/${id}/invoice`}>Invoice</Link>}
-        <button type="button" className="primary" onClick={() => window.print()}>Print or save as PDF</button>
+        <Link className="btn" to="/orders"><Icon name="left" /><span>Orders</span></Link><span className="grow" />
+        {invoice ? <Link className="btn" to={`/orders/${id}/delivery-note`}><Icon name="note" /><span>Delivery note</span></Link> : !bad && o.invoice_ref && <Link className="btn" to={`/orders/${id}/invoice`}><Icon name="invoice" /><span>Invoice</span></Link>}
+        {c?.email && invoice && o.invoice_ref && <a className="btn" href={`mailto:${c.email}?subject=${encodeURIComponent(`Invoice ${o.invoice_ref}`)}`}><Icon name="mail" /><span>Email</span></a>}
+        <Btn kind="primary" icon="print" onClick={() => window.print()}>Print or PDF</Btn>
       </div>
-      {invoice && !farm?.addressLine1 && <p className="foot warn noprint">Your own address is missing from this invoice. Add it in your <Link to="/farm-profile">Farm profile</Link>.</p>}
-      {invoice && s && !s.payment_details && <p className="foot warn noprint">No “how to pay” details yet. Add your bank details in <Link to="/settings">Settings</Link>, Invoices.</p>}
-      {invoice && (!o.invoice_ref || bad) && <p className="foot warn noprint">This order has no invoice yet. Open it under <Link to="/orders">Orders</Link> and press “Make invoice”.</p>}
+      {invoice && !farm?.addressLine1 && <p className="say warn noprint mb">Your address is missing.<Link to="/setup">Add it</Link></p>}
+      {invoice && s && !s.payment_details && <p className="say warn noprint mb">There is nothing here about how to pay you.<Link to="/setup">Add it</Link></p>}
+      {invoice && bad && <p className="say warn noprint mb">This order is {o.status !== 'draft' ? 'cancelled' : o.is_estimate ? 'an estimate nobody has confirmed' : 'waiting for a price'}, so it has no invoice.</p>}
       <article className="paper">
         <header>
           <div>
@@ -70,21 +71,21 @@ export default function Paper({ kind }) {
             return (
               <tr key={l.id}>
                 <td><b>{l.name}</b>
-                  {p?.crops.length > 0 && <div className="paper-sub">{p.crops.map((x) => (invoice ? x.crop_name : `${x.crop_name} ${num(x.grams, 1)} g`)).join(', ')}</div>}
+                  {p && (invoice ? p.crops.length > 1 : p.crops.length > 0) && <div className="paper-sub">{p.crops.map((x) => (invoice ? x.crop_name : `${x.crop_name} ${num(x.grams, 1)} g`)).join(', ')}</div>}
                   {!invoice && p?.allergens?.length > 0 && <div className="paper-sub">Contains: <b>{p.allergens.join(', ')}</b></div>}
                 </td>
                 <td className="r">{num(qty(l))}</td>
                 {invoice && anyBack && <td className="r">{l.qty_returned || ''}</td>}
-                {invoice && <><td className="r">{gbp(l.unit_price)}</td><td className="r">{gbp(l.line_total)}</td></>}
+                {invoice && <><td className="r">{money(l.unit_price)}</td><td className="r">{money(l.line_total)}</td></>}
               </tr>
             )
           })}</tbody>
           {invoice && <tfoot>
-            {o.delivery_charge > 0 && <tr><td colSpan={anyBack ? 4 : 3} className="r">Delivery</td><td className="r">{gbp(o.delivery_charge)}</td></tr>}
-            <tr className="paper-total"><td colSpan={anyBack ? 4 : 3} className="r">Total</td><td className="r">{gbp(o.total)}</td></tr>
+            {o.delivery_charge > 0 && <tr><td colSpan={anyBack ? 4 : 3} className="r">Delivery</td><td className="r">{money(o.delivery_charge)}</td></tr>}
+            <tr className="paper-total"><td colSpan={anyBack ? 4 : 3} className="r">Total</td><td className="r">{money(o.total)}</td></tr>
             {o.amount_paid > 0 && <>
-              <tr><td colSpan={anyBack ? 4 : 3} className="r">Paid</td><td className="r">{gbp(-o.amount_paid)}</td></tr>
-              <tr className="paper-total"><td colSpan={anyBack ? 4 : 3} className="r">Still to pay</td><td className="r">{gbp(Math.max(0, o.balance_owed))}</td></tr>
+              <tr><td colSpan={anyBack ? 4 : 3} className="r">Paid</td><td className="r">{money(-o.amount_paid)}</td></tr>
+              <tr className="paper-total"><td colSpan={anyBack ? 4 : 3} className="r">Still to pay</td><td className="r">{money(Math.max(0, o.balance_owed))}</td></tr>
             </>}
           </tfoot>}
         </table>

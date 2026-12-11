@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
+import { ProductArt } from './art/art.jsx'
 import { useAuth } from './auth.jsx'
+import { Err } from './kit.jsx'
 
-const box = { fontFamily: 'system-ui', maxWidth: 380, margin: '4rem auto', padding: '0 1rem', display: 'grid', gap: '.75rem' }
 const ERRORS = {
   not_invited: 'That Google account has not been invited. Ask an owner for an invitation.',
   oauth_denied: 'Google sign-in was cancelled.',
@@ -9,20 +10,15 @@ const ERRORS = {
 }
 
 function Field({ label, ...p }) {
-  return <label style={{ display: 'grid', gap: 2 }}>{label}<input {...p} /></label>
+  return <label className="field"><span>{label}</span><input type="text" {...p} /></label>
 }
 
 // Password input with a show/hide toggle (also keeps browsers' password managers working).
 function PasswordField({ label, ...p }) {
   const [show, setShow] = useState(false)
   return (
-    <label style={{ display: 'grid', gap: 2 }}>{label}
-      <span style={{ display: 'flex', gap: 6 }}>
-        <input {...p} type={show ? 'text' : 'password'} style={{ flex: 1, minWidth: 0 }} />
-        <button type="button" onClick={() => setShow(!show)} aria-pressed={show} aria-label={show ? 'Hide password' : 'Show password'}>
-          {show ? 'Hide' : 'Show'}
-        </button>
-      </span>
+    <label className="field"><span>{label}</span>
+      <span className="with-suffix"><input {...p} type={show ? 'text' : 'password'} /><button type="button" className="peek" onClick={() => setShow(!show)} aria-pressed={show} aria-label={show ? 'Hide password' : 'Show password'}>{show ? 'Hide' : 'Show'}</button></span>
     </label>
   )
 }
@@ -47,19 +43,19 @@ export default function AuthScreens() {
   const submit = (fn) => (e) => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.currentTarget)); run(() => fn(f)) }
 
   return (
-    <main style={box}>
-      <h1>Microgreen App</h1>
-      {msg?.err && <p role="alert" style={{ color: '#b00020' }}>{msg.err}</p>}
-      {msg?.ok && <p role="status">{msg.ok}</p>}
+    <main className="door"><div className="door-in">
+      <header><ProductArt size={72} /><h1>Microgreens</h1></header>
+      <Err msg={msg?.err} />
+      {msg?.ok && <p className="say" role="status">{msg.ok}</p>}
 
       {mode === 'signin' && (
-        <form noValidate onSubmit={submit((f) => auth.signIn(f.email, f.password))} style={{ display: 'grid', gap: '.75rem' }}>
+        <form noValidate onSubmit={submit((f) => auth.signIn(f.email, f.password))} className="form">
           <Field label="Email" name="email" type="email" autoComplete="username" required />
           <PasswordField label="Password" name="password" autoComplete="current-password" required />
-          <button disabled={busy}>Sign in</button>
-          {cfg.google && <a href="/api/auth/oauth/google/start">Sign in with Google</a>}
-          {cfg.registration && <a href="#" onClick={(e) => { e.preventDefault(); setMode('register'); setMsg(null) }}>Create an account</a>}
-          <a href="#" onClick={(e) => { e.preventDefault(); setMode('forgot'); setMsg(null) }}>Forgot password?</a>
+          <button className="btn primary full" disabled={busy}>Sign in</button>
+          {cfg.google && <a className="btn full" href="/api/auth/oauth/google/start">Sign in with Google</a>}
+          {cfg.registration && <button type="button" className="textlink" onClick={() => { setMode('register'); setMsg(null) }}>Create an account</button>}
+          <button type="button" className="textlink" onClick={() => { setMode('forgot'); setMsg(null) }}>Forgot password?</button>
         </form>
       )}
 
@@ -68,35 +64,35 @@ export default function AuthScreens() {
           const r = await auth.register({ email: f.email, displayName: f.name, phone: f.phone, password: f.password })
           if (r.ok) { setMode('sent'); setMsg({ ok: r.message }); return null }
           return r
-        })} style={{ display: 'grid', gap: '.75rem' }}>
+        })} className="form">
           <h2>Create an account</h2>
           <Field label="Your name" name="name" maxLength={80} required autoComplete="name" />
           <Field label="Email" name="email" type="email" autoComplete="username" required />
           <Field label="Mobile (optional, e.g. 07700 900123)" name="phone" type="tel" autoComplete="tel" />
           <PasswordField label="Password (12+ characters)" name="password" minLength={12} autoComplete="new-password" required />
-          <button disabled={busy}>Create account</button>
-          {cfg.google && <a href="/api/auth/oauth/google/start">Sign up with Google</a>}
-          <a href="#" onClick={(e) => { e.preventDefault(); setMode('signin'); setMsg(null) }}>Already have an account? Sign in</a>
+          <button className="btn primary full" disabled={busy}>Create account</button>
+          {cfg.google && <a className="btn full" href="/api/auth/oauth/google/start">Sign up with Google</a>}
+          <button type="button" className="textlink" onClick={() => { setMode('signin'); setMsg(null) }}>Already have an account? Sign in</button>
         </form>
       )}
 
-      {mode === 'sent' && <a href="#" onClick={(e) => { e.preventDefault(); setMode('signin'); setMsg(null) }}>Back to sign in</a>}
+      {mode === 'sent' && <button type="button" className="textlink" onClick={() => { setMode('signin'); setMsg(null) }}>Back to sign in</button>}
 
       {mode === 'forgot' && (
-        <form noValidate onSubmit={submit(async (f) => { const r = await auth.forgot(f.email); setMsg({ ok: r.message || 'Check your email.' }); return null })} style={{ display: 'grid', gap: '.75rem' }}>
+        <form noValidate onSubmit={submit(async (f) => { const r = await auth.forgot(f.email); setMsg({ ok: r.message || 'Check your email.' }); return null })} className="form">
           <Field label="Email" name="email" type="email" required />
-          <button disabled={busy}>Send reset link</button>
-          <a href="#" onClick={(e) => { e.preventDefault(); setMode('signin') }}>Back to sign in</a>
+          <button className="btn primary full" disabled={busy}>Send reset link</button>
+          <button type="button" className="textlink" onClick={() => { setMode('signin') }}>Back to sign in</button>
         </form>
       )}
 
       {mode === 'invite' && (
-        <form noValidate onSubmit={submit((f) => auth.acceptInvite(auth.link.invite, { displayName: f.name, phone: f.phone, password: f.password }))} style={{ display: 'grid', gap: '.75rem' }}>
+        <form noValidate onSubmit={submit((f) => auth.acceptInvite(auth.link.invite, { displayName: f.name, phone: f.phone, password: f.password }))} className="form">
           <p>You have been invited. Set up your account.</p>
           <Field label="Your name" name="name" maxLength={80} required autoComplete="name" />
           <Field label="Mobile (optional, e.g. 07700 900123)" name="phone" type="tel" autoComplete="tel" />
           <PasswordField label="Password (12+ characters)" name="password" minLength={12} autoComplete="new-password" required />
-          <button disabled={busy}>Create account</button>
+          <button className="btn primary full" disabled={busy}>Create account</button>
         </form>
       )}
 
@@ -105,11 +101,11 @@ export default function AuthScreens() {
           const r = await auth.reset(auth.link.reset, f.password)
           if (r.ok) { setMode('signin'); setMsg({ ok: 'Password updated. Please sign in.' }); return null }
           return r
-        })} style={{ display: 'grid', gap: '.75rem' }}>
+        })} className="form">
           <PasswordField label="New password (12+ characters)" name="password" minLength={12} autoComplete="new-password" required />
-          <button disabled={busy}>Set password</button>
+          <button className="btn primary full" disabled={busy}>Set password</button>
         </form>
       )}
-    </main>
+    </div></main>
   )
 }

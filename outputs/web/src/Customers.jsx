@@ -1,133 +1,130 @@
-import { useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
-import Manage from './Manage.jsx'
-import RecordPayment from './RecordPayment.jsx'
-import StandingOrderForm from './StandingOrder.jsx'
-import { keys, useResource, write } from './data.jsx'
-import { Card, Err, NONE, PageHead, Seg, WEEKDAYS, day10, fmtShort, gbp, isoToday, useAction } from './ui.jsx'
+import { useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { useOwed } from './actions.jsx'
+import Icon from './art/icons.jsx'
+import { keys, useResource } from './data.jsx'
+import { Btn, Chips, Empty, Head, More, Tag, Wait, useSome } from './kit.jsx'
+import { NONE, dayName, fmtShort, isoToday, money, num, plural } from './lib.js'
+import { Tabs } from './nav.jsx'
+import { isCurrent } from './OrderForm.jsx'
+import Person, { NewPerson } from './Person.jsx'
+import { NEXT, PIPELINE, QUIET, STAGES, about, gist, isCustomer, makeCustomer, matches, moveTo, stageName } from './stages.js'
+import './Customers.css'
 
-// Customers and everything that hangs off them: what they owe, standing orders (rota) and prices. Random customers order when they like, so they never get standing-order lines.
-const TYPES = ['restaurant', 'cafe', 'farm_shop', 'online', 'market', 'private', 'other'].map((v) => [v, v.replace('_', ' ')])
-const PATTERNS = [['standing', 'Standing order'], ['mixed', 'Standing + extras'], ['random', 'Random (orders when they like)']]
-const TERMS = [['invoice', 'Invoice'], ['sale_and_return', 'Sale or return'], ['cash', 'Cash'], ['prepaid', 'Prepaid']]
-const CHANGES = ['/api/customers', '/api/rota', '/api/prices', '/api/product-prices', '/api/products', '/api/pack-weights', '/api/forecast', '/api/orders', '/api/sales', '/api/receivables', '/api/packing', '/api/reminders', 'dash:']
-const TABS = [['customers', 'Customers'], ['rota', 'Standing orders'], ['prices', 'Prices']]
-const cycleText = { every: 'Every week', week1: 'Week 1 only', week2: 'Week 2 only' }
-
-const newestFirst = (a, b) => day10(b.valid_from).localeCompare(day10(a.valid_from)) || b.id - a.id
-
-export default function Customers() {
+/** What both pages share: everyone, the search words (kept when you hop to the other page), and the panel for whoever ?id= names. */
+function usePeople() {
+  const res = useResource(keys.customers)
+  const people = res.data?.items ?? NONE
   const [params, setParams] = useSearchParams()
-  const tab = TABS.some(([k]) => k === params.get('tab')) ? params.get('tab') : 'customers'
-  const customersR = useResource(keys.customers)
-  const cropsR = useResource(keys.crops)
-  const productsR = useResource(keys.products)
-  const customers = useMemo(() => customersR.data?.items ?? [], [customersR.data])
-  const crops = useMemo(() => cropsR.data?.crops ?? [], [cropsR.data])
-  const products = useMemo(() => productsR.data?.items ?? [], [productsR.data])
-  const cName = useMemo(() => new Map(customers.map((c) => [c.id, c.name])), [customers])
-  const kName = useMemo(() => new Map(crops.map((c) => [c.id, c.name])), [crops])
-  const pName = useMemo(() => new Map(products.map((p) => [p.id, p.name])), [products])
-  const pOpts = products.filter((p) => p.active).map((p) => [p.id, p.name])
-  const cOpts = customers.map((c) => [c.id, c.name])
-  const productName = (id) => `${pName.get(Number(id)) ?? 'Current product'} (retired)`
-  const nonRandom = customers.filter((c) => c.order_pattern !== 'random').map((c) => [c.id, c.name])
-  const summaryR = useResource(keys.customerSummary)
-  const owed = useMemo(() => new Map((summaryR.data?.customers ?? NONE).map((c) => [c.customer_id, c])), [summaryR.data])
-  const [paying, setPaying] = useState(null)
-  const [standing, setStanding] = useState(false)      // the new standing order form is open
-  const [note, setNote] = useState(null)
-  const [run, busy, err] = useAction()
-  const n = (count, what) => `${count} ${what}${count === 1 ? '' : 's'}`
-  const pause = (c) => run(async () => {
-    const r = await write(`/api/customers/${c.id}/pause`, { body: { paused: c.active } }, CHANGES)
-    setNote(c.active
-      ? `${c.name} is paused. ${r.taken_off ? `${n(r.taken_off, 'coming standing order')} taken off Orders and Packing; Resume puts ${r.taken_off === 1 ? 'it' : 'them'} back.` : 'No new standing orders will be made for them.'}${r.still_on ? ` ${n(r.still_on, 'other order')} still to deliver: cancel ${r.still_on === 1 ? 'it' : 'those'} under Orders if not wanted.` : ''}`
-      : `${c.name} is back on.${r.put_back ? ` ${n(r.put_back, 'standing order')} put back on Orders and Packing.` : ''}`)
-  })
-  const range = (r) => (r.valid_to ? `${fmtShort(day10(r.valid_from))} – ${fmtShort(day10(r.valid_to))}` : `from ${fmtShort(day10(r.valid_from))}`)
+  const [q, setQ] = useState(params.get('q') ?? '')
+  const [adding, setAdding] = useState(false)
+  const show = (id) => setParams(id ? { id } : {}, { replace: true })
+  const open = people.find((c) => String(c.id) === params.get('id'))
+  return { res, people, q, setQ, adding, setAdding, show, open }
+}
+const Search = ({ q, setQ, children }) => <label className="searchbox"><Icon name="search" /><input type="search" placeholder="Name or town" aria-label={children} value={q} onChange={(e) => setQ(e.target.value)} /></label>
+const Elsewhere = ({ n, to, name, q }) => (n > 0 ? <p className="muted elsewhere">{plural(n, 'match', 'matches')} under <Link to={`${to}?q=${encodeURIComponent(q.trim())}`}>{name}</Link></p> : null)
 
+// The people who buy from you. Tap one for everything about them: call, take an order, get paid, change their standing order or prices.
+export default function Customers() {
+  const { res, people, q, setQ, adding, setAdding, show, open } = usePeople()
+  const orders = useResource(keys.orders).data?.orders ?? NONE
+  const summary = useResource(keys.customerSummary).data?.customers ?? NONE
+  const rota = useResource(keys.rota).data?.items ?? NONE
+  const owed = useOwed()
+  const today = isoToday()
+  const words = q.trim()
+  const customers = people.filter(isCustomer)
+  const sold = new Map(summary.map((s) => [s.customer_id, s]))
+  const found = customers.filter((c) => matches(c, q)).sort((a, b) => (sold.get(b.id)?.total_sold ?? 0) - (sold.get(a.id)?.total_sold ?? 0) || a.name.localeCompare(b.name))
+  const active = found.filter((c) => c.active), paused = found.filter((c) => !c.active)
+  const others = words ? people.filter((c) => !isCustomer(c) && matches(c, q)).length : 0
+
+  const card = (c) => {
+    const due = owed.find((x) => x.customer_id === c.id)
+    const next = orders.filter((o) => o.customer_id === c.id && o.delivery_date >= today && (o.status === 'confirmed' || o.status === 'draft')).map((o) => o.delivery_date).sort()[0]
+    const weekly = rota.some((r) => r.customer_id === c.id && isCurrent(r)), last = sold.get(c.id)?.last_delivery
+    return (
+      <button key={c.id} type="button" className={`card cust${c.active ? '' : ' off'}`} onClick={() => show(c.id)}>
+        <b>{c.name}</b>
+        <small>{about(c)}</small>
+        <span className="row wrap cust-tags">
+          {next && <Tag tone="blue" icon="deliver">{dayName(next)}</Tag>}
+          {c.active && weekly && <Tag icon="repeat">Standing</Tag>}
+          {!next && !(c.active && weekly) && sold.has(c.id) && <Tag icon="history">{last ? `Last ${fmtShort(last)}` : 'No orders yet'}</Tag>}
+          {due && <Tag tone={due.overdue > 0 ? 'bad' : 'plum'} icon="paid">{money(due.owed)}{due.overdue > 0 ? ' late' : ''}</Tag>}
+        </span>
+      </button>
+    )
+  }
+  const grid = (list) => <div className="grid" style={{ '--w': '236px' }}>{list.map(card)}</div>
+  const start = <Btn icon="plus" kind="primary" onClick={() => setAdding(true)}>New customer</Btn>
   return (
-    <div className="dash">
-      <PageHead title="Customers" sub="Who you sell to, what they have on standing order, and what you charge them.">
-        <Seg label="Section" value={tab} onChange={(t) => { setNote(null); setParams(t === 'customers' ? {} : { tab: t }, { replace: true }) }} options={TABS} />
-      </PageHead>
-
-      {note && <p className="foot" role="status">{note}</p>}
-      <Err msg={err} />
-      {tab === 'customers' && paying && <RecordPayment key={paying.id} customerId={paying.id} onCancel={() => setPaying(null)} onDone={(msg) => { setPaying(null); setNote(msg) }} />}
-      {tab === 'customers' && (
-        <Manage title="Customers" noun="customer" path="/api/customers" refresh={CHANGES} addLabel="Add customer"
-          intro="Random customers order whenever they like with no set amount, so they have no standing order; their orders are typed in one at a time."
-          fields={[
-            { key: 'name', label: 'Name', required: true, max: 120 },
-            { key: 'customer_type', label: 'Type', type: 'select', options: TYPES, required: true, default: 'restaurant' },
-            { key: 'order_pattern', label: 'Orders', type: 'select', options: PATTERNS, required: true, default: 'random' },
-            { key: 'terms', label: 'Payment terms', type: 'select', options: TERMS, required: true, default: 'invoice' },
-            { key: 'payment_days', label: 'Days to pay', type: 'number', step: 1 },
-            { key: 'contact_name', label: 'Contact' }, { key: 'email', label: 'Email', type: 'email' }, { key: 'phone', label: 'Phone' },
-            { key: 'address_line1', label: 'Address' }, { key: 'town', label: 'Town' }, { key: 'postcode', label: 'Postcode' },
-            { key: 'delivery_notes', label: 'Delivery notes (gate code, drop-off)', wide: true }, { key: 'notes', label: 'Notes', wide: true },
-          ]}
-          columns={[
-            { key: 'name', label: 'Customer', render: (r) => <b>{r.name}</b> },
-            { key: 'customer_type', label: 'Type', render: (r) => r.customer_type.replace('_', ' ') },
-            { key: 'order_pattern', label: 'Orders', render: (r) => PATTERNS.find(([k]) => k === r.order_pattern)?.[1] },
-            { key: 'terms', label: 'Terms', render: (r) => `${TERMS.find(([k]) => k === r.terms)?.[1]}${r.payment_days != null ? ` · ${r.payment_days}d` : ''}` },
-            { key: 'contact', label: 'Contact', render: (r) => [r.contact_name, r.phone || r.email].filter(Boolean).join(' · ') || '—' },
-            { key: 'owed', label: 'Owes you', right: true, render: (r) => { const v = owed.get(r.id)?.balance_owed ?? 0; return v > 0.004 ? <b>{gbp(v)}</b> : '—' } },
-            { key: 'active', label: 'Status', render: (r) => (r.active ? <span className="chip ok">Active</span> : <span className="chip s-wait">Paused</span>) },
-          ]}
-          extraActions={(r) => <>
-            {(owed.get(r.id)?.balance_owed ?? 0) > 0.004 && <button type="button" className="plain linkbtn" onClick={() => { setNote(null); setPaying(r); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>Record payment</button>}
-            <button type="button" className="plain linkbtn" disabled={busy} title={r.active ? 'Stop their standing orders for now. Nothing is deleted.' : 'Start their standing orders again'} onClick={() => pause(r)}>{r.active ? 'Pause' : 'Resume'}</button>
-          </>} />
-      )}
-
-      {tab === 'rota' && standing && (
-        <Card id="so-h" title="New standing order"><StandingOrderForm onCancel={() => setStanding(false)} onDone={(msg) => { setStanding(false); setNote(`${msg} Press “Create from standing orders” on the Orders page to turn it into orders.`) }} /></Card>
-      )}
-      {tab === 'rota' && (
-        <Manage title="Standing orders" noun="standing order" path="/api/rota" refresh={CHANGES} canAdd={false} pageSize={20} sort={newestFirst}
-          aside={!standing && <button type="button" className="primary" onClick={() => { setNote(null); setStanding(true) }}>Add standing order</button>}
-          intro="What a regular customer takes every delivery. Press “Create from standing orders” on the Orders page to turn these into orders. To change one, give the old line an end date and add a new one, so past weeks stay correct."
-          empty="No standing orders yet. Press Add standing order."
-          fields={[
-            { key: 'customer_id', label: 'Customer', type: 'select', options: nonRandom, required: true },
-            { key: 'product_id', label: 'Product', type: 'select', options: pOpts, required: true, nameOf: productName },
-            { key: 'weekday', label: 'Delivery day', type: 'select', options: WEEKDAYS, required: true },
-            { key: 'cycle', label: 'Which weeks', type: 'select', required: true, default: 'every', options: Object.entries(cycleText) },
-            { key: 'qty', label: 'Quantity', type: 'number', step: 1, required: true },
-            { key: 'valid_from', label: 'Start date', type: 'date', must: true },
-            { key: 'valid_to', label: 'End date (optional)', type: 'date' },
-          ]}
-          columns={[
-            { key: 'customer', label: 'Customer', render: (r) => <b>{cName.get(r.customer_id) ?? r.customer_id}</b> },
-            { key: 'day', label: 'Day', render: (r) => WEEKDAYS.find(([k]) => k === r.weekday)?.[1] },
-            { key: 'product', label: 'Product', render: (r) => (r.product_id ? pName.get(r.product_id) ?? r.product_id : kName.get(r.crop_id) ?? r.crop_id) },
-            { key: 'qty', label: 'Quantity', right: true, render: (r) => String(r.qty) },
-            { key: 'cycle', label: 'Weeks', render: (r) => cycleText[r.cycle] },
-            { key: 'range', label: 'Dates', render: range },
-            { key: 'now', label: '', render: (r) => (day10(r.valid_from) > isoToday() ? <span className="chip wait">Not started</span> : !r.valid_to || day10(r.valid_to) >= isoToday() ? <span className="chip ok">Current</span> : <span className="chip s-off">Ended</span>) },
-          ]} />
-      )}
-
-      {tab === 'prices' && (
-        <Manage title="Prices" noun="price" path="/api/product-prices" refresh={CHANGES} addLabel="Add price"
-          intro="The price of each product. Leave customer blank for the default price; a customer's own price wins. Past orders keep the price they were charged, so add a new row with a new start date rather than editing. (Quick changes to current prices can also be made on the Products page.)"
-          fields={[
-            { key: 'product_id', label: 'Product', type: 'select', options: pOpts, required: true, nameOf: productName },
-            { key: 'customer_id', label: 'Customer (blank = everyone)', type: 'select', options: cOpts },
-            { key: 'unit_price', label: 'Price', type: 'number', required: true },
-            { key: 'valid_from', label: 'From', type: 'date', must: true, hint: 'Blank = today.' }, { key: 'valid_to', label: 'Until', type: 'date' },
-          ]}
-          columns={[
-            { key: 'product', label: 'Product', render: (r) => <b>{pName.get(r.product_id) ?? r.product_id}</b> },
-            { key: 'customer', label: 'For', render: (r) => (r.customer_id ? cName.get(r.customer_id) : 'Everyone (default)') },
-            { key: 'price', label: 'Price', right: true, render: (r) => gbp(r.unit_price) },
-            { key: 'range', label: 'Valid', render: range },
-          ]} />
-      )}
-    </div>
+    <>
+      <Head title="Customers"><Tabs of="/customers" />{start}</Head>
+      {people.length > 8 && <div className="row wrap people-bar"><Search q={q} setQ={setQ}>Find a customer</Search><span className="muted">{plural(active.length, 'customer')}</span></div>}
+      <Wait res={res} />
+      {res.data && !customers.length && !words && <Empty art={<Icon name="customers" size={56} />} title="No customers yet" action={start}>A name is enough to start.</Empty>}
+      {words && !found.length && <Empty art={<Icon name="search" size={48} />} title="No customer matches" />}
+      {grid(active)}
+      {paused.length > 0 && <div className="paused"><More key={words ? 'found' : 'all'} label={`Paused (${paused.length})`} open={!!words}>{grid(paused)}</More></div>}
+      <Elsewhere n={others} to="/customers/prospects" name="Prospects" q={q} />
+      {open && <Person key={open.id} c={open} onClose={() => show(null)} />}
+      {adding && <NewPerson onClose={() => setAdding(false)} onOpen={(id) => { setAdding(false); show(id) }} />}
+    </>
   )
+}
+
+// Everyone else: who to contact, who you are waiting on, who has tried it, and who stopped. Pick a stage, tap to move someone on.
+export function Prospects() {
+  const { res, people, q, setQ, adding, setAdding, show, open } = usePeople()
+  const [pick, setPick] = useState(null)
+  const words = q.trim()
+  const all = people.filter((c) => !isCustomer(c))
+  const count = (s) => all.filter((c) => c.stage === s).length
+  const stage = pick ?? (count('follow_up') ? 'follow_up' : STAGES.find(([s]) => count(s))?.[0] ?? 'researched')
+  // the ones with a date first, the oldest at the top, then by name
+  const rows = all.filter((c) => (words ? matches(c, q) : c.stage === stage)).map((c) => ({ c, ...gist(c.notes) }))
+    .sort((a, b) => (a.due ?? '9').localeCompare(b.due ?? '9') || a.c.name.localeCompare(b.c.name))
+  const [shown, more] = useSome(rows, 40, words || stage)
+  const others = words ? people.filter((c) => isCustomer(c) && matches(c, q)).length : 0
+  const choose = (s) => { setPick(s); setQ('') }
+  const chips = (list) => list.map(([s, name]) => [s, <span key={s}><i>{num(count(s))}</i>{name}</span>])
+  return (
+    <>
+      <Head title="Prospects"><Tabs of="/customers" /><Btn icon="plus" kind="primary" onClick={() => setAdding(true)}>New prospect</Btn></Head>
+      <Wait res={res} />
+      {res.data && !all.length && <Empty art={<Icon name="customers" size={56} />} title="No prospects yet" action={<Btn icon="plus" kind="primary" onClick={() => setAdding(true)}>New prospect</Btn>}>Places you would like to sell to. Add one, then move them along as you get in touch.</Empty>}
+      {all.length > 0 && <>
+        <div className="stages"><Chips label="Stage" value={words ? null : stage} onChange={choose} options={chips(PIPELINE)} /></div>
+        <div className="row wrap people-bar">
+          <Search q={q} setQ={setQ}>Find a prospect</Search>
+          <div className="stages-quiet"><Chips label="No longer in touch" value={words ? null : stage} onChange={choose} options={chips(QUIET)} /></div>
+        </div>
+        {words && rows.length > 0 && <p className="muted people-found">{plural(rows.length, 'match', 'matches')} in all stages</p>}
+        {!rows.length && <Empty art={<Icon name={words ? 'search' : 'check'} size={48} />} title={words ? 'No prospect matches' : 'Nobody here'} />}
+        {rows.length > 0 && <ul className="rows panel people">{shown.map(({ c, text, due }) => (
+          <li key={c.id}>
+            <button type="button" className="rowhit" onClick={() => show(c.id)}>
+              <span className="grow"><b>{c.name}</b>{words && <Tag>{stageName(c)}</Tag>}<small className="people-about">{about(c)}{about(c) && due && ' · '}{due && <em>Due {fmtShort(due)}</em>}</small>{text && <span className="people-gist">{text}</span>}</span>
+            </button>
+            {NEXT[c.stage] && <MoveOn c={c} onMove={() => setPick(words ? pick : stage)} />}
+          </li>
+        ))}</ul>}
+        {more}
+      </>}
+      <Elsewhere n={others} to="/customers" name="Customers" q={q} />
+      {open && <Person key={open.id} c={open} onClose={() => show(null)} />}
+      {adding && <NewPerson prospect onClose={() => setAdding(false)} onOpen={(id, s) => { setAdding(false); if (STAGES.some(([k]) => k === s)) choose(s); show(id) }} />}
+    </>
+  )
+}
+
+/** One tap to the next stage. The list stays where it is, so you can work down it. */
+function MoveOn({ c, onMove }) {
+  const [busy, setBusy] = useState(false)
+  const to = NEXT[c.stage]
+  const name = to === 'customer' ? 'Customer' : STAGES.find(([s]) => s === to)[1]
+  const go = async () => { setBusy(true); onMove(); await (to === 'customer' ? makeCustomer(c) : moveTo(c, to)); setBusy(false) }
+  return <Btn className="small" kind="soft" icon="right" busy={busy} aria-label={`Move ${c.name} to ${name}`} onClick={go}>{name}</Btn>
 }

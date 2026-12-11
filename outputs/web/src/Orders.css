@@ -1,0 +1,32 @@
+.weekbar { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; } .weekbar > b { min-width: 112px; text-align: center; font-size: 17px; } .weekbar .mono { margin-left: auto; } .weekbar .icon-btn { background: #fff; border: 1.500px solid var(--line); }
+.week { display: grid; grid-template-columns: var(--days); gap: 9px; align-items: start; }      /* days with orders get the room */
+.day { background: #efece3; border-radius: 15px; padding: 8px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr)); gap: 8px; align-content: start; align-items: start; min-height: 220px; min-width: 0; }
+.day.none > header { flex-wrap: wrap; } .day > header { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 6px; padding: 0 0 0 5px; } .day > header span { color: var(--soft); font-size: 13px; white-space: nowrap; } .day > header .icon-btn { width: 32px; height: 32px; margin-left: auto; align-self: center; } .day > header .icon-btn:hover { background: #fff; }
+.day.today { background: var(--deliver-t); } .day.today > header b { color: var(--deliver); }
+.day.none { background: none; border: 1.500px dashed var(--line-2); }
+.ocard { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 10px; display: grid; gap: 7px; width: 100%; box-shadow: var(--lift); min-width: 0; }
+.ocard:hover { border-color: var(--deliver); } .ocard > b { line-height: 1.2; overflow-wrap: anywhere; font-weight: 720; }
+.ocard.planned { background: #fbfaf6; border: 1.5px dashed var(--line-2); box-shadow: none; } .ocard.planned:hover { border-color: var(--deliver); } .ocard.planned > .olines { opacity: .8; }
+.ocard.delivered { background: #fbfaf6; box-shadow: none; } .ocard.delivered > .olines { opacity: .6; }
+.olines { display: flex; flex-wrap: wrap; gap: 4px 8px; } .olines > span { display: inline-flex; align-items: center; gap: 2px; } .olines i { font: 500 15px var(--mono); }
+.ofoot { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; } .ofoot .mono { margin-right: auto; } .ofoot > .i { width: 16px; height: 16px; color: var(--sage); }
+.ofoot .tag { padding: 2px 6px; font-size: 11.5px; }
+.oline-price { width: 128px; max-width: 100%; } .oline-price input { min-height: 36px; padding-top: 0; padding-bottom: 0; } .keep-price { display: grid; gap: 4px; margin: 10px 0; } .planned-do { display: grid; gap: 8px; margin: 14px 0 10px; } .planned-do .btn { justify-content: center; white-space: normal; text-align: center; }
+.oline-list .gone { opacity: .4; } .oline-t { min-width: 66px; text-align: right; }
+.papers { display: flex; flex-wrap: wrap; gap: 10px; }
+.odate { text-align: center; font-size: 12px; color: var(--soft); line-height: 1.1; width: 34px; flex: none; } .odate b { display: block; font: 500 19px/1.1 var(--mono); color: var(--ink); }
+.otags { justify-content: flex-end; }
+.pack { display: grid; grid-template-columns: minmax(230px, 1fr) minmax(280px, 1.35fr) minmax(320px, 1.9fr); gap: 14px; align-items: start; }
+.pack .rows > li { padding: 8px 0; } .pack .rows .mono { font-size: 17px; }
+.ticky { display: flex; align-items: center; gap: 11px; width: 100%; min-width: 0; text-align: left; } .ticky .box { width: 28px; height: 28px; border-radius: 9px; border: 2px solid var(--c, var(--sage)); display: grid; place-items: center; color: transparent; flex: none; } .ticky .box .i { width: 18px; height: 18px; stroke-width: 2.600; }
+.ticky.on .box { background: var(--c, var(--sage)); color: #fff; } .ticky.on > :not(.box) { opacity: .42; }
+.stand { border-collapse: separate; border-spacing: 5px; width: 100%; min-width: 720px; } .stand th { font-size: 13px; color: var(--soft); text-align: left; padding: 4px 6px; } .stand td { padding: 0; height: 66px; min-width: 96px; }
+.stand tbody th { min-width: 150px; max-width: 220px; font-size: 15px; color: var(--ink); font-weight: 720; } .stand tbody th small { display: block; color: var(--soft); font-weight: 550; }
+.scells { display: grid; gap: 5px; height: 100%; } .scell { width: 100%; min-height: 66px; border-radius: 12px; border: 1.500px dashed var(--line-2); display: grid; place-items: center; color: #b9b5a5; } .scell:hover { border-color: var(--deliver); color: var(--deliver); background: var(--deliver-t); }
+.scell.has { border: 1.500px solid #bcd3e2; background: var(--deliver-t); color: var(--ink); padding: 7px 8px; justify-items: start; gap: 3px; } .scell.has:hover { border-color: var(--deliver); } .scell small { color: var(--deliver); font-weight: 650; display: flex; gap: 4px; align-items: center; } .scell small .i { width: 14px; height: 14px; }
+.stand .off th, .stand .off td { opacity: .5; }
+@media (max-width: 1180px) { .week:not(.fits) { grid-template-columns: repeat(4, minmax(0, 1fr)); } .day.none { min-height: 0; } .pack { grid-template-columns: 1fr 1fr; } }
+@media (min-width: 761px) and (max-width: 1180px) { .fits .day.none header { flex-wrap: wrap; } }
+@media (max-width: 760px) { .segwrap { max-width: 100%; overflow-x: auto; } .segwrap .seg button { padding: 0 9px; } .weekbar { flex-wrap: wrap; } .weekbar .mono { flex: 1 0 100%; margin-left: 0; text-align: right; } .week.week { grid-template-columns: minmax(0, 1fr); } .day { min-height: 0; } .day.none { border: 0; padding: 0 8px; } .day.none header { opacity: .7; } .day.past { order: 1; } .weekbar .mono { font-size: 13px; }
+  .stand { display: block; min-width: 0; } .stand thead { display: none; } .stand tbody, .stand tr { display: block; } .stand tr { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 8px; margin-bottom: 10px; box-shadow: var(--lift); } .stand tbody th { display: flex; align-items: baseline; gap: 8px; max-width: none; padding: 2px 4px 8px; } .stand td { display: grid; grid-template-columns: 42px 1fr; align-items: center; height: auto; margin-top: 6px; } .stand td::before { content: attr(data-day); font-weight: 700; font-size: 13.5px; color: var(--soft); } .scell { min-height: 46px; }
+  .weekbar > b { min-width: 92px; font-size: 16px; } .pack { grid-template-columns: minmax(0, 1fr); } .oline-t { display: none; } .rows .otags .tag { font-size: 0; gap: 0; padding: 3px; } }

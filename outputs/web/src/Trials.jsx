@@ -1,69 +1,92 @@
-import { useMemo, useState } from 'react'
-import Manage from './Manage.jsx'
-import { keys, useResource } from './data.jsx'
-import { Card, NONE, Status, day10, fmtDay, fmtShort, growingCrops, num } from './ui.jsx'
+import { useState } from 'react'
+import Icon from './art/icons.jsx'
+import { CropArt, shortName } from './art/art.jsx'
+import { invalidate, keys, useResource, write } from './data.jsx'
+import { Btn, Empty, Err, Field, Form, Head, Seg, Sheet, Stepper, Tag, Wait, ask, toast, tryTo, useSave } from './kit.jsx'
+import { NONE, fmtShort, grams, isoToday, numOrNull, plural } from './lib.js'
+import { Tabs } from './nav.jsx'
 
-// Trials: change one thing, grow trays side by side, and see which did better.
-const STATUS = [['planned', 'Planned'], ['running', 'Running'], ['finished', 'Finished'], ['abandoned', 'Abandoned']]
-const PATHS = ['/api/experiments', '/api/experiment-trays']
+// Trials: change one thing, grow the trays side by side, weigh them, and the app says which won.
+const AFTER = ['/api/experiments', '/api/experiment-trays']
 
-function Results({ id }) {
-  const res = useResource(`/api/experiments/${id}/results`)
-  const rows = res.data?.variants ?? NONE
-  const best = Math.max(0, ...rows.map((r) => r.yield_g_per_tray ?? 0))
+export default function Trials() {
+  const res = useResource(keys.trials)
+  const list = res.data?.items ?? NONE
+  const [open, setOpen] = useState(null)
+  const [adding, setAdding] = useState(false)
+  const t = list.find((x) => x.id === open)
   return (
-    <Card id="tr-res" title="Result so far">
-      <Status res={res} empty={res.data && rows.length === 0} emptyText="Add trays below for each version you are comparing." />
-      {rows.length > 0 && <table className="tbl"><thead><tr><th>Version</th><th className="r">Trays</th><th className="r">Total yield</th><th className="r">Per tray</th></tr></thead>
-        <tbody>{rows.map((r) => <tr key={r.variant}><td className="cust">{r.variant}</td><td className="r mono">{r.trays}</td><td className="r mono">{r.yield_g == null ? '—' : `${num(r.yield_g)} g`}</td>
-          <td className="r mono">{r.yield_g_per_tray == null ? 'not weighed yet' : <b>{num(r.yield_g_per_tray, 1)} g</b>}{rows.length > 1 && best > 0 && r.yield_g_per_tray === best && <span className="chip s-ok" style={{ marginLeft: 8 }}>Best</span>}</td></tr>)}</tbody></table>}
-    </Card>
+    <>
+      <Head title="Trials"><Tabs of="/crops" /><Btn icon="plus" kind="primary" onClick={() => setAdding(true)}>New trial</Btn></Head>
+      <Wait res={res} />
+      {res.data && !list.length && <Empty art={<Icon name="beaker" size={56} />} title="No trials yet" action={<Btn icon="plus" kind="primary" onClick={() => setAdding(true)}>New trial</Btn>}>Wonder if 25 g of seed beats 20 g? Grow both, weigh both, and see which wins.</Empty>}
+      <div className="grid" style={{ '--w': '280px' }}>{list.map((x) => (
+        <button key={x.id} type="button" className="card trial" onClick={() => setOpen(x.id)}><CropArt id={x.crop_id} size={56} /><span><b>{x.title}</b><small>{x.variable} · from {fmtShort(x.started_on)}</small>{x.status === 'finished' ? <Tag tone="good" icon="check">Finished</Tag> : x.status === 'abandoned' ? <Tag>Stopped</Tag> : <Tag tone="blue">Running</Tag>}</span></button>
+      ))}</div>
+      {t && <Trial t={t} onClose={() => setOpen(null)} />}
+      {adding && <NewTrial onClose={() => setAdding(false)} onDone={(id) => { setAdding(false); setOpen(id) }} />}
+    </>
   )
 }
 
-export default function Trials() {
-  const listR = useResource('/api/experiments')
-  const crops = useResource(keys.crops).data?.crops ?? NONE
-  const plantings = useResource(keys.plantings).data?.plantings ?? NONE
-  const list = listR.data?.items ?? NONE
-  const [openId, setOpenId] = useState(null)
-  const open = list.find((x) => x.id === openId)
-  const cName = useMemo(() => new Map(crops.map((c) => [c.id, c.name])), [crops])
-  const plantText = (p) => `${p.crop_name} · sown ${fmtDay(day10(p.sown_on))} · ${p.trays} trays`
-  const mine = plantings.filter((p) => !open?.crop_id || p.crop_id === open.crop_id).slice(0, 100)
-  const ofOpen = useMemo(() => (r) => r.experiment_id === openId, [openId])
+function NewTrial({ onClose, onDone }) {
+  const crops = (useResource(keys.crops).data?.crops ?? NONE).filter((c) => c.growing && !c.is_mix)
+  const [f, setF] = useState({ crop_id: '', variable: '', a: '', b: '', trays: 1 })
+  const [run, busy, err] = useSave()
+  const set = (k) => (e) => setF({ ...f, [k]: e?.target ? e.target.value : e })
+  const crop = crops.find((c) => String(c.id) === f.crop_id)
+  const save = () => run(async () => {
+    const r = await write('/api/experiments', { body: { title: `${crop ? `${shortName(crop.name)}: ` : ''}${f.a} or ${f.b}`.slice(0, 120), variable: f.variable || 'One thing', crop_id: crop?.id ?? null, status: 'running', started_on: isoToday() } })
+    for (const v of [f.a, f.b]) await write('/api/experiment-trays', { body: { experiment_id: r.id, variant: v, trays: Number(f.trays) || 1 } })
+    await invalidate(...AFTER)
+    toast('Trial started'); onDone(r.id)
+  })
   return (
-    <div className="dash">
-      <Manage title="Trials" noun="trial" path="/api/experiments" refresh={PATHS} addLabel="New trial"
-        intro="Change one thing at a time, such as seed weight or soak time, and compare the trays."
-        deleteMessage={(r) => `Delete the trial “${r.title}” and its trays? This cannot be undone.`}
-        fields={[
-          { key: 'title', label: 'Name', required: true, max: 120 }, { key: 'variable', label: 'What you are changing', required: true, max: 200 },
-          { key: 'crop_id', label: 'Crop', type: 'select', options: growingCrops(crops).map((c) => [c.id, c.name]), nameOf: (id) => cName.get(Number(id)) },
-          { key: 'status', label: 'Status', type: 'select', options: STATUS, required: true, default: 'running' },
-          { key: 'started_on', label: 'Started', type: 'date' }, { key: 'ended_on', label: 'Ended', type: 'date' },
-          { key: 'hypothesis', label: 'What you expect', wide: true, max: 2000 }, { key: 'conclusion', label: 'What you learned', wide: true, max: 4000 },
-        ]}
-        columns={[
-          { key: 'title', label: 'Trial', render: (r) => <><b>{r.title}</b>{r.conclusion && <small className="muted in-each">{r.conclusion}</small>}</> },
-          { key: 'variable', label: 'Changing' }, { key: 'crop', label: 'Crop', render: (r) => cName.get(r.crop_id) ?? '—' },
-          { key: 'started', label: 'Started', render: (r) => fmtShort(r.started_on) },
-          { key: 'status', label: 'Status', render: (r) => STATUS.find(([k]) => k === r.status)?.[1] },
-        ]}
-        extraActions={(r) => <button type="button" className="plain linkbtn" onClick={() => setOpenId(openId === r.id ? null : r.id)}>{openId === r.id ? 'Close' : 'Trays and result'}</button>} />
-      {open && <>
-        <Results key={open.id} id={open.id} />
-        <Manage key={`t${open.id}`} title={`Trays in “${open.title}”`} noun="trial tray" path="/api/experiment-trays" refresh={PATHS} addLabel="Add trays" filter={ofOpen}
-          empty="No trays yet. Add at least two versions, for example “20 g” and “25 g”."
-          fields={[
-            { key: 'experiment_id', label: 'Trial', type: 'select', options: [[open.id, open.title]], required: true, default: open.id },
-            { key: 'variant', label: 'Version', required: true, max: 80, hint: 'e.g. 25 g seed' }, { key: 'trays', label: 'Trays', type: 'number', step: 1, required: true, default: 1 },
-            { key: 'yield_g', label: 'Total yield (g)', type: 'number', hint: 'Fill in after harvest' },
-            { key: 'planting_id', label: 'From the tray log', type: 'select', options: mine.map((p) => [p.id, plantText(p)]), nameOf: (id) => { const p = plantings.find((x) => x.id === Number(id)); return p ? plantText(p) : 'Logged sowing' } },
-            { key: 'notes', label: 'Notes', wide: true, max: 2000 },
-          ]}
-          columns={[{ key: 'variant', label: 'Version', render: (r) => <b>{r.variant}</b> }, { key: 'trays', label: 'Trays', right: true }, { key: 'yield_g', label: 'Yield', right: true, render: (r) => (r.yield_g == null ? '—' : `${num(r.yield_g)} g`) }, { key: 'notes', label: 'Notes' }]} />
-      </>}
-    </div>
+    <Sheet title="New trial" tone="sow" onClose={onClose} foot={<Btn kind="primary" icon="check" busy={busy} disabled={!f.a.trim() || !f.b.trim() || f.a.trim() === f.b.trim()} onClick={save}>Start</Btn>}>
+      <Form onSave={save}>
+        <Field label="Crop"><select value={f.crop_id} onChange={set('crop_id')}><option value="">Any</option>{crops.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+        <Field label="What are you changing?"><input type="text" placeholder="e.g. Seed weight" value={f.variable} onChange={set('variable')} /></Field>
+        <div className="two"><Field label="One way"><input type="text" placeholder="20 g" value={f.a} onChange={set('a')} /></Field><Field label="The other way"><input type="text" placeholder="25 g" value={f.b} onChange={set('b')} /></Field></div>
+        <div className="field"><span>Trays of each</span><Stepper value={f.trays} min={1} label="trays" onChange={set('trays')} /></div>
+        <Err msg={err} /><button type="submit" hidden />
+      </Form>
+    </Sheet>
   )
+}
+
+function Trial({ t, onClose }) {
+  const trays = (useResource(`/api/experiment-trays?experiment_id=${t.id}`).data?.items ?? NONE)
+  const results = useResource(`/api/experiments/${t.id}/results`).data?.variants ?? NONE
+  const [f, setF] = useState({ title: t.title, conclusion: t.conclusion ?? '', status: t.status === 'planned' ? 'running' : t.status })
+  const [extra, setExtra] = useState('')
+  const [run, busy, err] = useSave()
+  const best = Math.max(0, ...results.map((r) => r.yield_g_per_tray ?? 0))
+  const save = () => run(async () => { await write(`/api/experiments/${t.id}`, { method: 'PATCH', body: { ...f, ended_on: f.status === 'running' ? null : t.ended_on ?? isoToday() } }, AFTER); toast('Saved'); onClose() })
+  const remove = async () => { if (await ask({ title: 'Delete this trial?', text: 'Its results go too.', yes: 'Delete', danger: true }) && await tryTo(() => write(`/api/experiments/${t.id}`, { method: 'DELETE' }, AFTER), 'Deleted')) onClose() }
+  const add = async () => { if (extra.trim() && await tryTo(() => write('/api/experiment-trays', { body: { experiment_id: t.id, variant: extra.trim(), trays: 1 } }, AFTER))) setExtra('') }
+  return (
+    <Sheet title={t.title} sub={t.variable} tone="sow" art={<CropArt id={t.crop_id} size={50} />} onClose={onClose} foot={<Btn kind="primary" icon="check" busy={busy} onClick={save}>Save</Btn>}>
+      <ul className="rows panel">{trays.map((r) => {
+        const v = results.find((x) => x.variant === r.variant)?.yield_g_per_tray
+        return (
+          <li key={r.id}><span className="grow"><b>{r.variant}</b><small>{plural(r.trays, 'tray')}{v != null ? ` · ${grams(v)} a tray` : ''}</small></span>{results.length > 1 && v != null && v === best && results.every((x) => x.yield_g_per_tray != null) && <Tag tone="good" icon="check">Best</Tag>}
+            <Weight r={r} /><button type="button" className="icon-btn" onClick={() => tryTo(() => write(`/api/experiment-trays/${r.id}`, { method: 'DELETE' }, AFTER), 'Removed')}><Icon name="x" label={`Remove ${r.variant}`} /></button></li>
+        )
+      })}</ul>
+      <form className="row" onSubmit={(e) => { e.preventDefault(); add() }}><input type="text" placeholder="Try another way" aria-label="Another way to try" value={extra} onChange={(e) => setExtra(e.target.value)} maxLength={80} /><Btn icon="plus" disabled={!extra.trim()} onClick={add}>Add</Btn></form>
+      <Form onSave={save}>
+        <Seg label="Status" value={f.status} onChange={(status) => setF({ ...f, status })} options={[['running', 'Running'], ['finished', 'Finished'], ['abandoned', 'Stopped']]} />
+        <Field label="Name"><input type="text" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} required /></Field>
+        <Field label="What you learned"><textarea value={f.conclusion} onChange={(e) => setF({ ...f, conclusion: e.target.value })} /></Field>
+        <Err msg={err} />
+        <div><Btn kind="danger" icon="trash" onClick={remove}>Delete trial</Btn></div><button type="submit" hidden />
+      </Form>
+    </Sheet>
+  )
+}
+function Weight({ r }) {
+  const was = r.yield_g == null ? '' : Number(r.yield_g)
+  const [v, setV] = useState(was)
+  const done = () => String(v) !== String(was) && tryTo(() => write(`/api/experiment-trays/${r.id}`, { method: 'PATCH', body: { yield_g: numOrNull(v) } }, AFTER), 'Saved')
+  return <form onSubmit={(e) => { e.preventDefault(); done() }}><span className="with-suffix" style={{ width: 110 }}><input type="number" inputMode="decimal" min="0" step="any" placeholder="Weight" aria-label={`Total weight of ${r.variant}`} value={v} onChange={(e) => setV(e.target.value)} onBlur={done} /><i>g</i></span></form>
 }

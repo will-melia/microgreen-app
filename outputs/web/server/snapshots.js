@@ -7,7 +7,7 @@
 //
 // Nothing is guessed: anything that cannot be priced is listed under `missing` and the number stays null.
 
-const todayIso = () => new Date().toISOString().slice(0, 10)
+import { todayIso } from './dates.js'
 const round4 = (n) => (n == null ? null : Math.round(n * 10000) / 10000)
 
 /** Cost of one tray of a crop on `asOf` (a YYYY-MM-DD string). `seed` overrides the guide's seed g/tray (a planting's own rate). */
@@ -61,7 +61,7 @@ export async function trayCostAsOf(c, userId, cropId, asOf, { seed = null } = {}
 /** Grams per tray you got up to `asOf` (all your harvests of that crop on or before the day; else all-time). */
 async function yieldAsOf(c, userId, cropId, asOf) {
   const q = (cond) => c.query(
-    `select (sum(h.yield_g) / nullif(sum(h.trays), 0))::float8 as y from harvests h join plantings p on p.id = h.planting_id and p.user_id = h.user_id
+    `select (sum(h.yield_g) / nullif(sum(coalesce(h.weighed_trays, h.trays)), 0))::float8 as y from harvests h join plantings p on p.id = h.planting_id and p.user_id = h.user_id
       where h.user_id = $1 and p.crop_id = $2 and h.yield_g is not null ${cond}`, cond ? [userId, cropId, asOf] : [userId, cropId])
   const upTo = (await q('and h.harvested_on <= $3::date')).rows[0].y
   if (upTo) return { g: upTo, source: 'harvests to that day' }
@@ -180,8 +180,8 @@ export async function logLineCost(c, userId, lineId, { recost = false, basis = '
     : await unitCostAsOf(c, userId, l.crop_id, l.unit, costDay(l.d), memo)
   snapshot.basis = basis
   if (recost) await c.query("select set_config('app.recost', 'on', true)")
-  await c.query('update order_lines set unit_cost = $3, cost_snapshot = $4, cost_logged_at = now() where id = $1 and user_id = $2',
-    [lineId, userId, unit_cost, JSON.stringify(snapshot)])
+  await c.query('update order_lines set unit_cost = $3, cost_snapshot = $4, cost_logged_at = now() where id = $1 and user_id = $2 and (unit_cost is null or $5)',
+    [lineId, userId, unit_cost, JSON.stringify(snapshot), recost])
   if (recost) await c.query("select set_config('app.recost', 'off', true)")
   return { unit_cost, missing: snapshot.missing }
 }
@@ -195,8 +195,8 @@ export async function logPlantingCost(c, userId, plantingId, { recost = false, b
   const tray = await trayCostAsOf(c, userId, p.crop_id, p.d, { seed: p.seed })
   const snap = { ...tray, basis }
   if (recost) await c.query("select set_config('app.recost', 'on', true)")
-  await c.query('update plantings set tray_cost = $3, cost_snapshot = $4, cost_logged_at = now() where id = $1 and user_id = $2',
-    [plantingId, userId, tray.total == null ? null : round4(tray.total), JSON.stringify(snap)])
+  await c.query('update plantings set tray_cost = $3, cost_snapshot = $4, cost_logged_at = now() where id = $1 and user_id = $2 and (tray_cost is null or $5)',
+    [plantingId, userId, tray.total == null ? null : round4(tray.total), JSON.stringify(snap), recost])
   if (recost) await c.query("select set_config('app.recost', 'off', true)")
   return { tray_cost: tray.total, missing: tray.missing }
 }

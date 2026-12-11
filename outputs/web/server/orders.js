@@ -5,6 +5,9 @@ import { body, date, f, id as idOf, int, num, oneOf, optDate, optId, text } from
 import { parseFields } from './crud.js'
 import { loadSettings } from './settings.js'
 import { logLineCost, logPlantingCost } from './snapshots.js'
+import { PRODUCT_UNIT, addDays, dueDeliveries, makeRotaOrder, todayIso } from './rota.js'
+import { deliverOrder, upToDate } from './automatic.js'
+import { writeLines } from './products.js'
 
 // Orders, their lines and payments, and generating orders from the standing-order rota. All per user (req.db).
 //
@@ -14,10 +17,10 @@ export const router = Router()
 router.use(scoped)
 
 const STATUSES = ['draft', 'confirmed', 'delivered', 'cancelled']
-const todayIso = () => new Date().toISOString().slice(0, 10)
 const pence = (n) => Math.round(n * 100) / 100
 
 const ORDER_COLS = `t.order_id as id, t.customer_id, c.name as customer_name, t.delivery_date::text as delivery_date,
+  o.moved_from::text as moved_from, o.is_estimate, o.date_verified, o.booked_on::text as booked_on, o.import_ref,
   o.order_date::text as order_date, t.source, t.status, o.invoice_ref, o.invoiced_on::text as invoiced_on, o.notes,
   t.lines_total::float8 as lines_total, t.delivery_charge::float8 as delivery_charge, t.total::float8 as total,
   t.amount_paid::float8 as amount_paid, t.balance_owed::float8 as balance_owed, t.last_paid_on::text as last_paid_on,
@@ -28,13 +31,15 @@ const ORDER_FROM = `from order_totals t
   join customers c on c.id = t.customer_id and c.user_id = t.user_id
   left join lateral (select sum(line_cost) as cost, count(*) filter (where unit_cost is null and qty_sold > 0) as unpriced
                        from order_lines where order_id = t.order_id and user_id = t.user_id) k on true`
-const LINE_COLS = `l.id, l.product_id, pr.name as product_name, l.crop_id, c.name as crop_name, coalesce(pr.name, c.name) as name, l.unit, l.qty_ordered, l.qty_delivered, l.qty_returned, l.qty_sold,
+const LINE_COLS = `l.id, l.product_id, pr.name as product_name, coalesce(pr.one_off, false) as one_off, l.crop_id, c.name as crop_name, coalesce(pr.name, c.name) as name, l.unit, l.qty_ordered, l.qty_delivered, l.qty_returned, l.qty_sold,
   l.unit_price::float8 as unit_price, l.line_total::float8 as line_total, l.notes,
   l.unit_cost::float8 as unit_cost, l.line_cost::float8 as line_cost, (l.line_total - l.line_cost)::float8 as line_profit,
   l.cost_logged_at, l.cost_snapshot`
 
 // ---- list / read ---------------------------------------------------------------------------
-router.get('/orders', async (req, res) => {
+// The pages search and total the whole history, so this is a safety limit (many years of orders), not a page size.
+const LIST_LIMIT = 20000
+router.get('/orders', upToDate, async (req, res) => {
   const q = req.query
   const where = ['t.user_id = $1']
   const params = [req.auth.userId]
@@ -45,10 +50,10 @@ router.get('/orders', async (req, res) => {
   if (q.from) add('t.delivery_date >= $?', date(q.from, 'from'))
   if (q.to) add('t.delivery_date <= $?', date(q.to, 'to'))
   if (q.unpaid === 'true') where.push('t.balance_owed > 0')
-  const { rows } = await req.db.query(`select ${ORDER_COLS} ${ORDER_FROM} where ${where.join(' and ')} order by t.delivery_date desc, t.order_id desc limit 1000`, params)
+  const { rows } = await req.db.query(`select ${ORDER_COLS} ${ORDER_FROM} where ${where.join(' and ')} order by t.delivery_date desc, t.order_id desc limit ${LIST_LIMIT}`, params)
   if (q.lines === 'true' && rows.length) {                       // one query for every order's lines, instead of one request per order
     const { rows: lines } = await req.db.query(
-      `select l.order_id, ${LINE_COLS} from order_lines l
+      `select l.order_id, ${LINE_COLS.replace('l.cost_snapshot', "l.cost_snapshot->'missing' as cost_missing")} from order_lines l
           left join crops c on c.id = l.crop_id left join products pr on pr.id = l.product_id and pr.user_id = l.user_id
         where l.user_id = $1 and l.order_id = any($2::bigint[]) order by coalesce(pr.name, c.name), l.id`, [req.auth.userId, rows.map((r) => r.id)])
     const by = new Map()
@@ -77,7 +82,38 @@ async function loadOrder(db, userId, oid) {
   return { ...order, lines, payments }
 }
 
-router.get('/orders/:id', async (req, res) => {
+// ---- planned: what the standing orders say, further ahead than real orders are made ---------------
+// GET /orders/planned?from&to (at most 62 days). Nothing is written. Days before today are left out, and so is any customer and day that
+// already has a standing-order order (whatever became of it: a cancelled or moved one has been dealt with).
+router.get('/orders/planned', upToDate, async (req, res) => {
+  const from = date(req.query.from, 'from'), to = date(req.query.to, 'to')
+  if (to < from) throw new HttpError(400, 'To cannot be before From.')
+  if (addDays(from, 62) < to) throw new HttpError(400, 'Ask for at most 62 days at a time.')
+  const first = from < todayIso() ? todayIso() : from
+  if (to < first) return res.json({ ok: true, from, to, planned: [] })
+  const uid = req.auth.userId
+  const due = await dueDeliveries(req.db, first, to)
+  const { rows: made } = await req.db.query(
+    "select customer_id, rota_date::text as day from orders where user_id = $1 and source = 'rota' and rota_date between $2::date and $3::date", [uid, first, to])
+  const have = new Set(made.map((o) => `${o.customer_id}|${o.day}`))
+  const { rows: names } = await req.db.query(
+    `select 'p' || id as k, name from products where user_id = $1 union all select 'c' || id, name from crops where user_id = $1 or user_id is null
+       union all select 'u' || id, name from customers where user_id = $1`, [uid])
+  const name = new Map(names.map((n) => [n.k, n.name]))
+  const planned = []
+  for (const d of due.values()) {
+    if (have.has(d.key)) continue
+    const lines = [...d.lines.values()].map((l) => ({
+      product_id: l.product_id, crop_id: l.crop_id, name: name.get(l.product_id != null ? `p${l.product_id}` : `c${l.crop_id}`) ?? 'Something',
+      qty: l.qty, unit: l.unit, unit_price: l.price ?? null, cycle: l.cycle }))
+    planned.push({ key: d.key, customer_id: d.customer_id, customer_name: name.get(`u${d.customer_id}`) ?? '', delivery_date: d.day, lines,
+      cycles: [...d.cycles], total: pence(lines.reduce((a, l) => a + l.qty * (l.unit_price ?? 0), 0)), missing_price: lines.some((l) => l.unit_price == null) })
+  }
+  planned.sort((a, b) => a.delivery_date.localeCompare(b.delivery_date) || a.customer_name.localeCompare(b.customer_name))
+  res.json({ ok: true, from, to, planned })
+})
+
+router.get('/orders/:id', upToDate, async (req, res) => {
   res.json({ ok: true, order: await loadOrder(req.db, req.auth.userId, idOf(req.params.id, 'order')) })
 })
 
@@ -92,11 +128,26 @@ const LINE_FIELDS = {
   notes: f.text('Notes', 1000),
 }
 
-function checkTarget(l) {
-  if ((l.product_id == null) === (l.crop_id == null)) throw new HttpError(400, 'Each line needs a product_id (or, for older data, a crop_id, but not both).')
-  return l
+/** A line as sent. Instead of a product it can describe a one-off: one_off: { name, crops?: [{ crop_id, grams }] }, sold on this order only. */
+function parseLine(raw) {
+  const l = parseFields(LINE_FIELDS, raw ?? {}, { partial: false })
+  if (raw?.one_off == null) {
+    if ((l.product_id == null) === (l.crop_id == null)) throw new HttpError(400, 'Each line needs a product_id (or, for older data, a crop_id, but not both).')
+    return l
+  }
+  if (l.product_id != null || l.crop_id != null) throw new HttpError(400, 'A line is either a one-off or a product, not both.')
+  const name = text(raw.one_off.name, 'Name of the one-off product', 120)
+  if (!name) throw new HttpError(400, 'Give the one-off product a name.')
+  if (l.unit_price == null) throw new HttpError(400, `Type a price for ${name}.`)
+  return { ...l, one_off: { name, crops: raw.one_off.crops ?? [] } }
 }
-const PRODUCT_UNIT = 'each'
+/** The line's product id, making the product first when it is a one-off. */
+async function productOf(c, userId, l) {
+  if (!l.one_off) return l.product_id ?? null
+  const { rows: [p] } = await c.query('insert into products (user_id, name, one_off) values ($1,$2,true) returning id', [userId, l.one_off.name])
+  await writeLines(c, userId, p.id, { crops: l.one_off.crops })
+  return p.id
+}
 
 /** The price to charge: the one given, else this customer's price, else the default price. Never guessed. */
 async function priceFor(c, customerId, line, unit, onDate, given) {
@@ -121,7 +172,7 @@ async function priceFor(c, customerId, line, unit, onDate, given) {
   }
   return r.p
 }
-const unitFor = (l, fallback) => l.unit ?? (l.product_id != null ? PRODUCT_UNIT : fallback)
+const unitFor = (l, fallback) => l.unit ?? (l.product_id != null || l.one_off ? PRODUCT_UNIT : fallback)
 
 router.post('/orders', async (req, res) => {
   const b = body(req)
@@ -132,20 +183,25 @@ router.post('/orders', async (req, res) => {
   const status = b.status == null ? 'confirmed' : oneOf(b.status, STATUSES, 'Status')
   const charge = num(b.delivery_charge, 'Delivery charge', { max: 100000 }) ?? 0
   if (!Array.isArray(b.lines) || b.lines.length < 1 || b.lines.length > 100) throw new HttpError(400, 'An order needs 1 to 100 lines.')
-  const lines = b.lines.map((l) => checkTarget(parseFields(LINE_FIELDS, l ?? {}, { partial: false })))
+  const lines = b.lines.map(parseLine)
+  // an import names where each order came from; sending the same one again finds it and leaves it as it now is
+  const importRef = text(b.import_ref, 'Import reference', 80)
+  const had = async () => importRef && (await req.db.query('select id from orders where user_id = $1 and import_ref = $2', [req.auth.userId, importRef])).rows[0]?.id
+  const there = await had()
+  if (there) return res.json({ ok: true, id: there, existing: true, order: await loadOrder(req.db, req.auth.userId, there) })
   const out = await req.db.tx(async (c) => {
     const settings = await loadSettings(c, req.auth.userId)
     const { rows: [o] } = await c.query(
-      `insert into orders (user_id, customer_id, order_date, delivery_date, source, status, invoice_ref, invoiced_on, delivery_charge, notes)
-       values ($1,$2,$3,$4,'ad_hoc',$5,$6,$7,$8,$9) returning id`,
+      `insert into orders (user_id, customer_id, order_date, delivery_date, source, status, invoice_ref, invoiced_on, delivery_charge, notes, import_ref)
+       values ($1,$2,$3,$4,'ad_hoc',$5,$6,$7,$8,$9,$10) returning id`,
       [req.auth.userId, customerId, orderDate, deliveryDate, status, text(b.invoice_ref, 'Invoice ref', 40),
-        optDate(b.invoiced_on, 'Invoiced on'), charge, text(b.notes, 'Notes', 2000)])
+        optDate(b.invoiced_on, 'Invoiced on'), charge, text(b.notes, 'Notes', 2000), importRef])
     for (const l of lines) {
       const unit = unitFor(l, settings.default_unit)
       const price = await priceFor(c, customerId, l, unit, deliveryDate, l.unit_price)
       const { rows: [nl] } = await c.query(
         'insert into order_lines (user_id, order_id, product_id, crop_id, qty_ordered, unit, unit_price, notes) values ($1,$2,$3,$4,$5,$6,$7,$8) returning id',
-        [req.auth.userId, o.id, l.product_id ?? null, l.crop_id ?? null, l.qty_ordered, unit, price, l.notes ?? null])
+        [req.auth.userId, o.id, await productOf(c, req.auth.userId, l), l.crop_id ?? null, l.qty_ordered, unit, price, l.notes ?? null])
       await logLineCost(c, req.auth.userId, nl.id)                 // what this line costs, written down now
     }
     return o.id
@@ -157,8 +213,11 @@ router.post('/orders', async (req, res) => {
 const ORDER_FIELDS = {
   delivery_date: f.date('Delivery date').req, order_date: f.date('Order date').req,
   status: f.oneOf('Status', STATUSES).req, invoice_ref: f.text('Invoice ref', 40), invoiced_on: f.date('Invoiced on'),
-  delivery_charge: f.num('Delivery charge', { max: 100000 }).req, notes: f.text('Notes', 2000),
+  delivery_charge: f.num('Delivery charge', { max: 100000 }).req, notes: f.text('Notes', 2000), date_verified: f.bool('Delivery day checked').req, is_estimate: f.bool('Estimate').req,
 }
+/** Changed by hand: from now on the standing order leaves it alone (rota.js). */
+const touched = (c, userId, orderId) => c.query('update orders set follows_rota = false where id = $1 and user_id = $2', [orderId, userId])
+
 /** An order cannot be delivered before it was placed: bringing a delivery forward moves the order date with it. */
 function withOrderDate(v, prev) {
   const delivery = v.delivery_date ?? prev.delivery_date
@@ -183,6 +242,7 @@ router.put('/orders/:id', async (req, res) => {
     const set = withOrderDate(head, o)
     const cols = Object.keys(set)
     if (cols.length) await c.query(`update orders set ${cols.map((k, i) => `${k} = $${i + 3}`).join(', ')} where id = $1 and user_id = $2`, [oid, uid, ...cols.map((k) => set[k])])
+    await touched(c, uid, oid)
     const onDate = set.delivery_date ?? o.delivery_date
     const { rows: had } = await c.query('select id, qty_delivered, qty_returned, unit_price::float8 as unit_price from order_lines where order_id = $1 and user_id = $2', [oid, uid])
     const byId = new Map(had.map((l) => [l.id, l]))
@@ -202,13 +262,21 @@ router.put('/orders/:id', async (req, res) => {
         await c.query('update order_lines set qty_ordered = $3, unit_price = $4, qty_delivered = $5, qty_returned = $6 where id = $1 and user_id = $2',
           [prev.id, uid, qty, price ?? prev.unit_price, delivered, returned])
       } else {
-        const l = checkTarget(parseFields(LINE_FIELDS, raw, { partial: false }))
+        const l = parseLine(raw)
         const unit = unitFor(l, settings.default_unit)
         const { rows: [n] } = await c.query(
           'insert into order_lines (user_id, order_id, product_id, crop_id, qty_ordered, qty_delivered, unit, unit_price, notes) values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id',
-          [uid, oid, l.product_id ?? null, l.crop_id ?? null, qty, o.status === 'delivered' ? qty : null, unit, await priceFor(c, o.customer_id, l, unit, onDate, price), l.notes ?? null])
+          [uid, oid, await productOf(c, uid, l), l.crop_id ?? null, qty, o.status === 'delivered' ? qty : null, unit, await priceFor(c, o.customer_id, l, unit, onDate, price), l.notes ?? null])
         await logLineCost(c, uid, n.id)
       }
+    }
+    // a draft was waiting for a price: once every line has one, it is an order. Only for a delivery still to come (an old draft was never billed).
+    // A one-off always has its price, even a free one.
+    // An estimate stays a draft however well it is priced: somebody has to say the quantities are right.
+    if (o.status === 'draft' && onDate >= todayIso()) {
+      await c.query(`update orders set status = 'confirmed' where id = $1 and user_id = $2 and not is_estimate and not exists (
+                       select 1 from order_lines l left join products p on p.id = l.product_id and p.user_id = l.user_id
+                        where l.order_id = $1 and l.user_id = $2 and l.unit_price <= 0 and not coalesce(p.one_off, false))`, [oid, uid])
     }
   })
   res.json({ ok: true, order: await loadOrder(req.db, uid, oid) })
@@ -250,8 +318,13 @@ router.patch('/orders/:id', async (req, res) => {
     if (!o) throw new HttpError(404, 'Order not found.')
     await c.query(`update orders set ${cols.map((k, i) => `${k} = $${i + 3}`).join(', ')} where id = $1 and user_id = $2`,
       [oid, req.auth.userId, ...cols.map((k) => v[k])])
-    // taking "delivered" back (marked by mistake) also forgets what was recorded as delivered and returned
+    // taking back "delivered" changes nothing in it, and neither does only moving the day: it still follows its standing order
+    if (cols.join() !== 'delivery_date' && (o.status !== 'delivered' || cols.length > 1)) await touched(c, req.auth.userId, oid)
+    // a new delivery day is a fresh start: that one is marked delivered by itself again once it has passed
+    if (v.delivery_date) await c.query('update orders set auto_deliver = true where id = $1 and user_id = $2', [oid, req.auth.userId])
+    // taking "delivered" back (marked by mistake) also forgets what was recorded as delivered and returned, and stops it simply happening again
     if (o.status === 'delivered' && v.status && v.status !== 'delivered') {
+      await c.query('update orders set auto_deliver = false where id = $1 and user_id = $2 and delivery_date < $3::date', [oid, req.auth.userId, todayIso()])
       await c.query('update order_lines set qty_delivered = null, qty_returned = 0 where order_id = $1 and user_id = $2', [oid, req.auth.userId])
     }
   })
@@ -278,21 +351,6 @@ router.delete('/orders/:id', async (req, res) => {
 const skipRota = (c, userId, customerId, day) => c.query(
   'insert into rota_skips (user_id, customer_id, rota_date) values ($1, $2, $3) on conflict do nothing', [userId, customerId, day])
 
-// Leave out one standing-order delivery that has not been made into an order yet: { customer_id, date }.
-router.post('/rota/skip', async (req, res) => {
-  const b = body(req)
-  const cid = idOf(b.customer_id, 'customer')
-  const day = date(b.date, 'Date')
-  await req.db.tx(async (c) => {
-    const { rowCount } = await c.query('select 1 from customers where id = $1 and user_id = $2 for update', [cid, req.auth.userId])
-    if (!rowCount) throw new HttpError(404, 'Customer not found.')
-    const { rowCount: made } = await c.query("select 1 from orders where user_id = $1 and customer_id = $2 and source = 'rota' and rota_date = $3", [req.auth.userId, cid, day])
-    if (made) throw new HttpError(409, 'This delivery is already an order. Delete that order instead.')
-    await skipRota(c, req.auth.userId, cid, day)
-  })
-  res.json({ ok: true })
-})
-
 // Mark delivered. Optionally say what was really delivered / came back per line: { lines: [{ id, qty_delivered, qty_returned }] }.
 // Lines you don't mention are taken as delivered in full.
 router.post('/orders/:id/deliver', async (req, res) => {
@@ -312,11 +370,7 @@ router.post('/orders/:id/deliver', async (req, res) => {
         [lid, oid, req.auth.userId, delivered, returned])
       if (!rowCount) throw new HttpError(404, `Line ${lid} is not on this order.`)
     }
-    await c.query('update order_lines set qty_delivered = qty_ordered where order_id = $1 and user_id = $2 and qty_delivered is null', [oid, req.auth.userId])
-    await c.query("update orders set status = 'delivered' where id = $1 and user_id = $2", [oid, req.auth.userId])
-    // a line that could not be priced when it was added gets another go now; lines that already have a cost are left alone
-    const { rows: open } = await c.query('select id from order_lines where order_id = $1 and user_id = $2 and unit_cost is null', [oid, req.auth.userId])
-    for (const l of open) await logLineCost(c, req.auth.userId, l.id)
+    await deliverOrder(c, req.auth.userId, oid)
   })
   res.json({ ok: true, order: await loadOrder(req.db, req.auth.userId, oid) })
 })
@@ -324,7 +378,7 @@ router.post('/orders/:id/deliver', async (req, res) => {
 // ---- lines ---------------------------------------------------------------------------------
 router.post('/orders/:id/lines', async (req, res) => {
   const oid = idOf(req.params.id, 'order')
-  const l = checkTarget(parseFields(LINE_FIELDS, body(req), { partial: false }))
+  const l = parseLine(body(req))
   const lid = await req.db.tx(async (c) => {
     const { rows: [o] } = await c.query('select customer_id, delivery_date::text as d from orders where id = $1 and user_id = $2', [oid, req.auth.userId])
     if (!o) throw new HttpError(404, 'Order not found.')
@@ -332,8 +386,9 @@ router.post('/orders/:id/lines', async (req, res) => {
     const price = await priceFor(c, o.customer_id, l, unit, o.d, l.unit_price)
     const { rows: [r] } = await c.query(
       'insert into order_lines (user_id, order_id, product_id, crop_id, qty_ordered, unit, unit_price, notes) values ($1,$2,$3,$4,$5,$6,$7,$8) returning id',
-      [req.auth.userId, oid, l.product_id ?? null, l.crop_id ?? null, l.qty_ordered, unit, price, l.notes ?? null])
+      [req.auth.userId, oid, await productOf(c, req.auth.userId, l), l.crop_id ?? null, l.qty_ordered, unit, price, l.notes ?? null])
     await logLineCost(c, req.auth.userId, r.id)
+    await touched(c, req.auth.userId, oid)
     return r.id
   })
   res.status(201).json({ ok: true, id: lid, order: await loadOrder(req.db, req.auth.userId, oid) })
@@ -354,6 +409,7 @@ router.patch('/order-lines/:id', async (req, res) => {
     const { rows: [u] } = await c.query(
       `update order_lines set ${cols.map((k, i) => `${k} = $${i + 3}`).join(', ')} where id = $1 and user_id = $2 returning order_id`,
       [lid, req.auth.userId, ...cols.map((k) => v[k])])
+    if (u) await touched(c, req.auth.userId, u.order_id)
     if (u && 'unit' in v) await logLineCost(c, req.auth.userId, lid, { recost: true })    // a different unit is a different cost
     return u
   })
@@ -363,6 +419,7 @@ router.patch('/order-lines/:id', async (req, res) => {
 router.delete('/order-lines/:id', async (req, res) => {
   const { rows: [r] } = await req.db.query('delete from order_lines where id = $1 and user_id = $2 returning order_id', [idOf(req.params.id, 'line'), req.auth.userId])
   if (!r) throw new HttpError(404, 'Order line not found.')
+  await req.db.tx((c) => touched(c, req.auth.userId, r.order_id))
   res.json({ ok: true, order: await loadOrder(req.db, req.auth.userId, Number(r.order_id)) })
 })
 
@@ -413,11 +470,11 @@ router.post('/customers/:id/payments', async (req, res) => {
     for (const d of due) {
       if (left < 0.005) break
       const amount = Math.min(left, pence(d.owed))
-      await c.query(
-        `insert into order_payments (user_id, order_id, paid_on, amount, method, notes) values ($1,$2,coalesce($3::date, current_date),$4,coalesce($5,'bank_transfer'),$6)`,
+      const { rows: [pay] } = await c.query(
+        `insert into order_payments (user_id, order_id, paid_on, amount, method, notes) values ($1,$2,coalesce($3::date, current_date),$4,coalesce($5,'bank_transfer'),$6) returning id`,
         [req.auth.userId, d.order_id, v.paid_on ?? null, amount, v.method ?? null, v.notes ?? null])
       left = pence(left - amount)
-      out.push({ order_id: d.order_id, delivery_date: d.delivery_date, invoice_ref: d.invoice_ref, amount, still_owed: pence(pence(d.owed) - amount) })
+      out.push({ id: pay.id, order_id: d.order_id, delivery_date: d.delivery_date, invoice_ref: d.invoice_ref, amount, still_owed: pence(pence(d.owed) - amount) })
     }
     return out
   })
@@ -430,12 +487,11 @@ router.delete('/order-payments/:id', async (req, res) => {
 })
 
 // ---- generate orders from the rota ---------------------------------------------------------
-const addDays = (iso, n) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
-
 /**
  * POST /orders/generate { from, to, customer_id?, include_deleted? }  (at most 62 days)
  * For every date in the range, creates one order per regular customer whose rota lines fall due that day. Dates that already
- * have a rota order for that customer are skipped, so it is safe to run again. A line with no price gets price 0 and the whole
+ * have a rota order for that customer are skipped, so it is safe to run again (the next four weeks are made by themselves, see rota.js; this is for going
+ * further back or ahead). A line with no price gets price 0 and the whole
  * order is saved as a draft (listed in missing_prices) rather than inventing a price. Deliveries the user deleted stay deleted
  * (counted in skipped_deleted) unless include_deleted is true. customer_id makes just that customer's orders.
  */
@@ -461,44 +517,9 @@ router.post('/orders/generate', async (req, res) => {
     }
     const created = []
     let skipped = 0
-    for (let d = from; d <= to; d = addDays(d, 1)) {
-      const { rows: due } = await c.query('select customer_id, crop_id, product_id, qty, unit from rota_due($1::date) where $2::bigint is null or customer_id = $2', [d, only])
-      const byCustomer = new Map()
-      for (const r of due) {
-        const k = String(r.customer_id)
-        if (!byCustomer.has(k)) byCustomer.set(k, [])
-        byCustomer.get(k).push(r)
-      }
-      for (const [cust, rows] of byCustomer) {
-        const { rows: [ins] } = await c.query(
-          `insert into orders (user_id, customer_id, order_date, delivery_date, source, status)
-           values ($1,$2,$3,$4,'rota','confirmed') on conflict (user_id, customer_id, rota_date) where source = 'rota' do nothing returning id`,
-          [req.auth.userId, cust, d < todayIso() ? d : todayIso(), d])
-        if (!ins) { skipped++; continue }
-        const merged = new Map()                                   // same crop/product twice on one day (e.g. every-week + week1 line): add up
-        const notes = []
-        for (const r of rows) {
-          const key = r.product_id != null ? `p${r.product_id}` : `c${r.crop_id}`
-          const m = merged.get(key)
-          if (!m) merged.set(key, { ...r, unit: r.product_id != null ? PRODUCT_UNIT : r.unit })
-          else if (r.product_id != null || m.unit === r.unit) m.qty += r.qty
-          else notes.push(`${r.product_id != null ? 'product' : 'crop'} ${r.product_id ?? r.crop_id} has rota lines in two different units on ${d}; only ${m.unit} was ordered`)
-        }
-        const missing = [], missingProducts = []
-        for (const l of merged.values()) {
-          const { rows: [p] } = l.product_id != null
-            ? await c.query('select price_for_product($1, $2, $3)::float8 as p', [cust, l.product_id, d])
-            : await c.query('select price_for($1, $2, $3, $4)::float8 as p', [cust, l.crop_id, l.unit, d])
-          if (p.p == null) (l.product_id != null ? missingProducts : missing).push(l.product_id ?? l.crop_id)
-          const { rows: [nl] } = await c.query(
-            'insert into order_lines (user_id, order_id, product_id, crop_id, qty_ordered, unit, unit_price) values ($1,$2,$3,$4,$5,$6,$7) returning id',
-            [req.auth.userId, ins.id, l.product_id, l.crop_id, l.qty, l.unit, p.p ?? 0])
-          await logLineCost(c, req.auth.userId, nl.id)
-        }
-        const draft = missing.length > 0 || missingProducts.length > 0
-        if (draft) await c.query("update orders set status = 'draft' where id = $1 and user_id = $2", [ins.id, req.auth.userId])
-        created.push({ id: ins.id, customer_id: Number(cust), delivery_date: d, status: draft ? 'draft' : 'confirmed', missing_prices: missing, missing_product_prices: missingProducts, notes })
-      }
+    for (const due of (await dueDeliveries(c, from, to, only)).values()) {
+      const made = await makeRotaOrder(c, req.auth.userId, due)
+      if (made) created.push(made); else skipped++
     }
     return { created, skipped, deleted }
   })

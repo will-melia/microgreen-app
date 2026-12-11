@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+<g stroke="#9cc579" stroke-width="3" stroke-linecap="round"><path d="M32 62C32 49.4 31.5 40.4 32 26"/><path d="M28 62C26 52 20 44 17 36"/><path d="M36 62C38 53 44 46 47 39"/></g>
+<circle cx="16" cy="31.9" r="3.7" fill="#d9482b"/><circle cx="20.6" cy="33.7" r="3.7" fill="#d9482b"/><circle cx="20.3" cy="38.7" r="3.7" fill="#d9482b"/><circle cx="15.4" cy="39.9" r="3.7" fill="#d9482b"/><circle cx="12.8" cy="35.7" r="3.7" fill="#d9482b"/><circle cx="17" cy="36" r="2.5" fill="#f3cf45"/>
+<circle cx="47" cy="39" r="6.8" fill="#3c7a35"/><circle cx="47" cy="39" r="6" fill="#4f9240"/><path stroke="#7cb956" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" d="M47 39L48.2 34.2M47 39L51.8 37.6M47 39L43.4 35.5M47 39L49.1 43.4M47 39L43.1 41.9"/>
+<circle cx="32" cy="26" r="11" fill="#3c7a35"/><circle cx="32" cy="26" r="9.6" fill="#4f9240"/><path stroke="#7cb956" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" d="M32 26L32 18M32 26L39 22M32 26L25 22M32 26L37 32M32 26L27 32"/>
+</svg>

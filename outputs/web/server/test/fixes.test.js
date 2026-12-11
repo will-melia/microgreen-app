@@ -39,10 +39,11 @@ test('pausing a customer takes their coming standing orders off; resuming puts t
   assert.equal((await pack(day(1))).products[0].qty, 4)
 
   // one the user cancelled, or has already invoiced, is not touched by pausing
-  const [a, b] = (await orders()).filter((o) => o.source === 'rota')
+  const [a, b] = (await orders()).filter((o) => o.source === 'rota' && o.delivery_date <= day(8))
   ok(await call(u, 'PATCH', `/api/orders/${a.id}`, { status: 'cancelled' }))
   ok(await call(u, 'POST', `/api/orders/${b.id}/invoice`))
-  assert.equal(ok(await call(u, 'POST', `/api/customers/${cust}/pause`, { paused: true })).taken_off, 0)
+  assert.equal(ok(await call(u, 'POST', `/api/customers/${cust}/pause`, { paused: true })).taken_off, 2)      // only the two later ones
+  assert.equal((await orders()).find((o) => o.id === b.id).status, 'confirmed')
   ok(await call(u, 'POST', `/api/customers/${cust}/pause`, { paused: false }))
   assert.equal((await orders()).find((o) => o.id === a.id).status, 'cancelled')
   const other = await mkUser('pause2')
@@ -51,9 +52,8 @@ test('pausing a customer takes their coming standing orders off; resuming puts t
 
 test('editing or deleting one standing delivery changes only that one, and packing follows', async () => {
   const { u, cust, gen, orders, pack } = await farm('oneoff')
-  assert.equal((await pack(day(1))).not_created, 1)
-  ok(await gen(), 201)
-  const [late, soon] = await orders()
+  assert.equal((await pack(day(1))).products[0].qty, 4)                     // already an order, with nothing pressed
+  const [late, soon] = (await orders()).filter((o) => o.delivery_date <= day(8))
   assert.equal(soon.delivery_date, day(1))
   ok(await call(u, 'PUT', `/api/orders/${soon.id}`, { lines: [{ id: soon.lines[0].id, qty_ordered: 9 }] }))
   assert.equal((await pack(day(1))).products[0].qty, 9); assert.equal((await pack(day(8))).products[0].qty, 4)
@@ -61,21 +61,12 @@ test('editing or deleting one standing delivery changes only that one, and packi
   assert.equal(await pack(day(1)), undefined)                              // gone, and not listed as "not created yet"
   const again = ok(await gen(), 201)
   assert.equal(again.created, 0); assert.equal(again.skipped_deleted, 1); assert.equal(again.skipped_existing, 1)
-  assert.equal((await orders()).length, 1); assert.equal((await orders())[0].id, late.id)
+  const near = (await orders()).filter((o) => o.delivery_date <= day(8))
+  assert.equal(near.length, 1); assert.equal(near[0].id, late.id)
   assert.equal((await call(u, 'GET', '/api/rota')).items[0].qty, 4)        // the standing order itself is unchanged
   // brought back on purpose
   assert.equal(ok(await gen({ include_deleted: true }), 201).created, 1)
 
-  // the same for a delivery that is not an order yet
-  const c2 = ok(await call(u, 'POST', '/api/customers', { name: 'Deli', order_pattern: 'standing' }), 201).id
-  const prod = (await call(u, 'GET', '/api/products')).items[0].id
-  ok(await call(u, 'POST', '/api/standing-orders', { customer_id: c2, weekday: dow(day(1)), valid_from: day(0), lines: [{ product_id: prod, qty: 2 }] }), 201)
-  assert.equal((await call(u, 'POST', '/api/rota/skip', { customer_id: cust, date: day(1) })).status, 409)
-  ok(await call(u, 'POST', '/api/rota/skip', { customer_id: c2, date: day(1) }))
-  assert.equal((await pack(day(1))).not_created, 0)
-  assert.equal(ok(await gen({ customer_id: c2 }), 201).orders.map((o) => o.delivery_date).join(), day(8))
-  const other = await mkUser('oneoff2')
-  assert.equal((await call(other, 'POST', '/api/rota/skip', { customer_id: c2, date: day(8) })).status, 404)
 })
 
 test('a payment pays the oldest first, in part if need be, or only the invoices picked', async () => {
@@ -90,6 +81,15 @@ test('a payment pays the oldest first, in part if need be, or only the invoices 
   assert.equal((await pay({ amount: 1, order_ids: 'x' })).status, 400)
   assert.deepEqual(ok(await pay({ amount: 15, order_ids: [] }), 201).payments.map((p) => [p.order_id, p.amount]), [[b, 10], [c, 5]])
   assert.equal((await call(u, 'GET', '/api/receivables')).count, 0)
+})
+
+test('picked invoices are paid and the older ones stay owed', async () => {
+  const { u, cust, box } = await farm('pick')
+  const mk = async (d, qty) => ok(await call(u, 'POST', '/api/orders', { customer_id: cust, delivery_date: day(d), lines: [{ product_id: box, qty_ordered: qty, unit_price: 5 }] }), 201).id
+  const a = await mk(-30, 4), b = await mk(-20, 2), c = await mk(-10, 3), d = await mk(-5, 1)
+  const r = ok(await call(u, 'POST', `/api/customers/${cust}/payments`, { amount: 20, order_ids: [d, c], method: 'cash', paid_on: day(-1) }), 201)
+  assert.deepEqual(r.payments.map((p) => [p.order_id, p.amount, p.still_owed]), [[c, 15, 0], [d, 5, 0]])
+  assert.deepEqual(ok(await call(u, 'GET', '/api/receivables')).items.map((x) => [x.id, x.balance_owed]), [[a, 20], [b, 10]])
 })
 
 test('harvesting some trays from the shelf, with the weight now or later', async () => {
@@ -146,7 +146,13 @@ test('one shelf tile can stand for several sowings: harvesting takes trays from 
   ok(await harvest(2, null), 201)
   assert.deepEqual(await left(), [0, 0, 0])
   assert.equal((await harvest(1, null, [])).status, 400)
-  assert.equal((await harvest(1, null, [ids[0], await sow(1, 'd', day(-8))])).status, 400)         // another day
+  // sowings from different days go oldest first; another crop, or a day before one of them was sown, is refused
+  const late = await sow(1, 'd', day(-8)), early = await sow(1, 'e', day(-10))
+  const r = ok(await harvest(1, null, [late, early]), 201)
+  assert.equal((await call(u, 'GET', '/api/harvests')).harvests.find((h) => h.id === r.id).planting_id, early)
+  assert.equal((await call(u, 'POST', '/api/harvests', { planting_ids: [late, early], harvested_on: day(-9), trays: 1 })).status, 400)
+  const other_crop = ok(await call(u, 'POST', '/api/plantings', { crop_id: await mkCatalogueCrop('tile-radish'), sown_on: day(-8), trays: 1 }), 201).id
+  assert.equal((await harvest(1, null, [late, other_crop])).status, 400)
   const other = await mkUser('tile2')
   assert.equal((await call(other, 'POST', '/api/harvests', { planting_ids: ids, harvested_on: day(0), trays: 1 })).status, 404)
 })

@@ -1,0 +1,32 @@
+/* The customers and prospects pages, and a person's panel. */
+/* the name and place stay together at the top of a card, what is happening sits along the bottom */
+.card.cust { align-content: stretch; grid-template-rows: auto auto 1fr; } .card.cust .cust-tags { align-self: end; }
+.people-bar { margin-bottom: 14px; }
+.paused { margin-top: 18px; }
+.elsewhere { margin-top: 16px; } .elsewhere a { font-weight: 700; }
+.people-found { margin-bottom: 8px; }
+
+/* the stages you are working through: big enough to read the numbers at a glance */
+.stages { margin-bottom: 12px; } .stages .chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; }
+.stages .chips button { min-height: 66px; padding: 8px 14px; justify-content: flex-start; text-align: left; box-shadow: var(--lift); }
+.stages .chips span { display: grid; min-width: 0; line-height: 1.2; } .stages i { font: 500 23px/1.15 var(--mono); letter-spacing: -.04em; }
+/* the ones you are not */
+.stages-quiet .chips button { min-height: 38px; padding: 0 12px; background: none; border-color: transparent; color: var(--soft); font-size: 14px; } .stages-quiet .chips button:hover { border-color: var(--line-2); }
+.stages-quiet .chips button.on { background: #e4e0d3; border-color: transparent; color: var(--ink); }
+.stages-quiet i { font: 500 13.5px var(--mono); margin-right: 6px; }
+
+.people { padding-block: 5px; } .people b { margin-right: 8px; overflow-wrap: anywhere; }
+.people-about em { font-style: normal; font-weight: 700; color: var(--harvest); }
+.people-gist { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-size: 14px; margin-top: 2px; }
+.people .btn { flex: none; min-width: 118px; justify-content: flex-start; }
+
+/* ---- panel ---- */
+.contact-2 { gap: 8px; } .contact-2 .btn { padding: 0 8px; }
+.notes > li { overflow-wrap: anywhere; } .notes > li + li { margin-top: 8px; } .notes small { color: var(--soft); font-weight: 650; }
+.notes .fact-row { display: grid; grid-template-columns: 62px minmax(0, 1fr); align-items: baseline; } .notes .next { font-weight: 700; }
+
+@media (max-width: 760px) {
+  .stages .chips { gap: 6px; } .stages .chips button { min-height: 60px; padding: 7px 4px; justify-content: center; text-align: center; font-size: 13px; } .stages i { font-size: 20px; }
+  .people-bar .searchbox { max-width: none; flex-basis: 100%; } .people-bar { gap: 6px; } .stages-quiet { margin-inline: -6px; } .stages-quiet .chips { gap: 0; } .stages-quiet .chips button { padding: 0 8px; font-size: 13.5px; } .stages-quiet i { margin-right: 4px; }
+  .people { padding-inline: 13px; } .people > li { gap: 8px; } .people-gist { -webkit-line-clamp: 2; } .people .btn { min-width: 0; padding: 0 9px; gap: 4px; font-size: 13.5px; min-height: 42px; } .people .btn .i { width: 16px; height: 16px; }
+}

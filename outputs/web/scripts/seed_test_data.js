@@ -175,7 +175,7 @@ function build(crop) {
     o.total = round(lt + o.delivery_charge, 2)
   }
   orders.sort((a, b) => a.d - b.d || a.c.key.localeCompare(b.c.key))
-  for (const o of orders) if (o.c.terms === 'invoice' || o.c.terms === 'sale_and_return') { if (o.status === 'delivered' || o.status === 'confirmed') { o.invoice = `INV-${iso(o.d).slice(0, 4)}-${String(++invoiceN).padStart(4, '0')}`; if (o.status === 'delivered') o.invoicedOn = o.d } }
+  for (const o of orders) if (o.c.terms === 'invoice' || o.c.terms === 'sale_and_return') { if (o.status === 'delivered') { o.invoice = `INV-${iso(o.d).slice(0, 4)}-${String(++invoiceN).padStart(4, '0')}`; o.invoicedOn = o.d } }
 
   // --- payments ---
   for (const o of orders) {
@@ -328,6 +328,7 @@ async function main() {
     for (const [slug, g] of Object.entries(CROPS))
       await c.query(`insert into planting_guide (user_id, crop_id, seed_g_per_tray, soak_hours, blackout_days, days_to_harvest, medium, notes) values ($1,$2,$3,$4,$5,$6,$7,$8)`,
         [userId, crop[slug].id, g.seed, g.soak, g.blackout, g.days, 'Coco coir mix', g.days >= 14 ? 'Slow crop: sow on a Tuesday or Friday two weeks ahead.' : null])
+    for (const slug of Object.keys({ ...CROPS, ...ALIAS_GROWING, ...MIXES })) await c.query('insert into growing_crops (user_id, crop_id) values ($1,$2) on conflict do nothing', [userId, crop[slug].id])
     for (const [slug, m] of Object.entries(MIXES))
       for (const [part, pct] of Object.entries(m.parts)) await c.query('insert into mix_components (user_id, mix_crop_id, component_crop_id, share_pct) values ($1,$2,$3,$4)', [userId, crop[slug].id, crop[part].id, pct])
     for (const [slug, g] of Object.entries({ ...CROPS, ...MIXES }))

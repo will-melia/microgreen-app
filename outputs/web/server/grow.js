@@ -2,15 +2,20 @@ import { Router } from 'express'
 import { scoped } from './auth/middleware.js'
 import { HttpError } from './auth/validate.js'
 import { body, bool, date, id, int, num, optId, text } from './input.js'
-import { harvestDue } from './autoharvest.js'
+import { upToDate } from './automatic.js'
+import { makeWay, notReadyYet } from './autoharvest.js'
+import { cutWindow, cuttingDays } from './harvestplan.js'
+import { loadSettings } from './settings.js'
+import { loadMoves } from './days.js'
 import { logPlantingCost } from './snapshots.js'
+import { todayIso } from './dates.js'
 
 // Every route here runs through req.db: as this user, under row-level security (see db.js and db/10_security.sql), and each
 // query also names user_id explicitly. Nothing accepts a user id from the client.
 export const router = Router()
 router.use(scoped)
 
-const today = () => new Date().toISOString().slice(0, 10)
+const today = todayIso
 
 async function cropExists(client, cropId) {
   const { rowCount } = await client.query('select 1 from crops where id=$1', [cropId])
@@ -19,10 +24,19 @@ async function cropExists(client, cropId) {
 
 /** A planting may only use this user's own seed batch; using a not-yet-started bag starts it (ignored bags stay ignored). */
 async function claimBatch(client, userId, batchId) {
-  if (batchId == null) return
+  if (batchId == null) return false
   const { rows: [b] } = await client.query('select tracking from seed_batches where id=$1 and user_id=$2 for update', [batchId, userId])
   if (!b) throw new HttpError(400, 'Unknown seed batch.')
-  if (b.tracking === 'waiting') await client.query("update seed_batches set tracking='tracking' where id=$1 and user_id=$2", [batchId, userId])
+  if (b.tracking !== 'waiting') return false
+  await client.query("update seed_batches set tracking='tracking' where id=$1 and user_id=$2", [batchId, userId])
+  return true
+}
+
+/** The bag to sow from when nobody says which: the open one with seed left in it (oldest first), else the oldest unopened one. */
+async function nextBag(client, userId, cropId) {
+  const { rows } = await client.query(`${BATCH_SELECT} and b.crop_id = $2 and b.tracking <> 'ignored' order by b.purchased_on nulls last, b.id`, [userId, cropId])
+  const bags = rows.map(deriveBatch)
+  return (bags.find((b) => b.status === 'TRACKING') ?? bags.find((b) => b.status === 'WAITING TO START'))?.id ?? null
 }
 
 /** Trays of a planting already harvested or discarded (optionally ignoring one harvest being edited). */
@@ -36,25 +50,30 @@ async function traysAccountedFor(c, userId, plantingId, { exceptHarvest = null, 
 
 /**
  * Check `trays` more can be taken from a planting. Trays that were harvested automatically are only waiting for someone to say what
- * really happened, so a logged harvest or discard takes them over when nothing else is left.
+ * really happened, so a logged harvest or discard takes them over when nothing else is left: first the ones written down for the same day
+ * (`on`), then the latest.
  */
-async function claimTrays(c, userId, planting, trays, except = {}) {
+async function claimTrays(c, userId, planting, trays, { on, ...except }) {
   const used = await traysAccountedFor(c, userId, planting.id, except)
-  const { rows: [auto] } = await c.query(
-    'select id, trays from harvests where planting_id=$1 and user_id=$2 and automatic and ($3::bigint is null or id<>$3) for update', [planting.id, userId, except.exceptHarvest ?? null])
-  const free = planting.trays - used
-  if (trays > free + (auto?.trays ?? 0)) throw new HttpError(409, `Only ${free + (auto?.trays ?? 0)} tray(s) of this planting are left to account for.`)
-  if (trays <= free) return
-  const keep = auto.trays - (trays - free)
-  if (keep > 0) await c.query('update harvests set trays=$3 where id=$1 and user_id=$2', [auto.id, userId, keep])
-  else await c.query('delete from harvests where id=$1 and user_id=$2', [auto.id, userId])
+  const { rows: autos } = await c.query(
+    `select id, trays from harvests where planting_id=$1 and user_id=$2 and automatic and ($3::bigint is null or id<>$3)
+      order by harvested_on = $4::date desc, harvested_on desc, id for update`, [planting.id, userId, except.exceptHarvest ?? null, on])
+  const free = planting.trays - used, left = free + autos.reduce((a, h) => a + h.trays, 0)
+  if (trays > left) throw new HttpError(409, `Only ${left} tray(s) of this planting are left to account for.`)
+  let more = trays - free
+  for (const auto of autos) {
+    if (more <= 0) break
+    if (auto.trays > more) await c.query('update harvests set trays=trays-$3 where id=$1 and user_id=$2', [auto.id, userId, more])
+    else await c.query('delete from harvests where id=$1 and user_id=$2', [auto.id, userId])
+    more -= auto.trays
+  }
 }
 
-/** Recompute the stored yield stats for one (user, crop) from that user's weighed harvests. */
+/** Recompute the stored yield stats for one (user, crop) from that user's weighed harvests. Only the trays that were on the scales count. */
 async function refreshStats(client, userId, cropId) {
   await client.query(
     `with s as (
-       select count(*)::int as n, sum(h.trays)::int as trays, sum(h.yield_g) as g,
+       select count(*)::int as n, sum(coalesce(h.weighed_trays, h.trays))::int as trays, sum(h.yield_g) as g,
               avg(h.harvested_on - p.sown_on) as days,
               avg(p.seed_g_per_tray) as seed
          from harvests h join plantings p on p.id = h.planting_id and p.user_id = h.user_id
@@ -81,7 +100,7 @@ async function refreshStats(client, userId, cropId) {
 router.get('/guide', async (req, res) => {
   const { rows } = await req.db.query(
     `select c.id as crop_id, c.name, c.crop_group, c.category,
-            g.seed_g_per_tray, g.soak_hours, g.blackout_days, g.days_to_harvest, g.medium, g.notes,
+            g.seed_g_per_tray, g.soak_hours, g.blackout_days, g.days_to_harvest, g.medium, g.notes, g.est_yield_g_per_tray, g.sow_day,
             (g.crop_id is not null) as has_entry,
             exists (select 1 from growing_crops gc where gc.crop_id = c.id and gc.user_id = $1) as growing,
             s.avg_seed_g_per_tray as logged_seed_g_per_tray,
@@ -101,7 +120,10 @@ const GUIDE = {
   days_to_harvest: (v) => num(v, 'Days to harvest', { min: 0, max: 120, exclusiveMin: true }),
   medium: (v) => text(v, 'Medium', 100),
   notes: (v) => text(v, 'Notes', 2000),
+  est_yield_g_per_tray: (v) => num(v, 'Estimated yield per tray (g)', { min: 0, max: 100000, exclusiveMin: true }),
+  sow_day: (v) => (v === '' || v == null ? null : int(v, 'Sowing day (1 Monday to 7 Sunday)', { min: 1, max: 7 })),
 }
+const GUIDE_KEYS = Object.keys(GUIDE)
 
 // PUT replaces the whole entry; PATCH changes only the fields sent (Settings sends just the days to harvest).
 async function saveGuide(req, res, partial) {
@@ -111,22 +133,17 @@ async function saveGuide(req, res, partial) {
   const deleted = await req.db.tx(async (c) => {
     await cropExists(c, cropId)
     const { rows: [prev] } = await c.query('select * from planting_guide where user_id=$1 and crop_id=$2 for update', [uid, cropId])
-    const v = Object.entries(GUIDE).map(([k, parse]) => (partial && !(k in b) ? prev?.[k] ?? null : parse(b[k])))
+    const v = GUIDE_KEYS.map((k) => (partial && !(k in b) ? prev?.[k] ?? null : GUIDE[k](b[k])))
     if (v.every((x) => x === null)) {                          // an empty entry is no entry
       await c.query('delete from planting_guide where user_id=$1 and crop_id=$2', [uid, cropId])
       return true
     }
     await c.query(
-      `insert into planting_guide (user_id, crop_id, seed_g_per_tray, soak_hours, blackout_days, days_to_harvest, medium, notes)
-       values ($1,$2,$3,$4,$5,$6,$7,$8)
-       on conflict (user_id, crop_id) do update set
-         seed_g_per_tray=$3, soak_hours=$4, blackout_days=$5, days_to_harvest=$6, medium=$7, notes=$8, updated_at=now()`,
+      `insert into planting_guide (user_id, crop_id, ${GUIDE_KEYS.join(', ')}) values ($1, $2, ${GUIDE_KEYS.map((_, i) => `$${i + 3}`).join(', ')})
+       on conflict (user_id, crop_id) do update set ${GUIDE_KEYS.map((k, i) => `${k}=$${i + 3}`).join(', ')}, updated_at=now()`,
       [uid, cropId, ...v])
     // a longer growing time means trays harvested automatically too soon go back on the shelves (weighed harvests are never touched)
-    if (v[3] !== null) await c.query(
-      `delete from harvests h using plantings p
-        where h.user_id=$1 and p.user_id=$1 and p.id=h.planting_id and p.crop_id=$2 and h.automatic and p.sown_on + $3::numeric::int >= $4::date`,
-      [uid, cropId, v[3], today()])
+    await notReadyYet(c, uid, cropId)
     return false
   })
   res.json({ ok: true, ...(deleted ? { deleted } : {}) })
@@ -143,11 +160,12 @@ router.delete('/guide/:cropId', async (req, res) => {
 const PLANTING_SELECT = `
   select p.id, p.crop_id, c.name as crop_name, p.sown_on, p.trays, p.seed_g_per_tray, p.medium, p.notes,
          p.seed_batch_id, sb.batch_ref as seed_batch_ref,
-         p.tray_cost::float8 as tray_cost, (p.tray_cost * p.trays)::float8 as total_cost, p.cost_logged_at, p.cost_snapshot,
+         p.tray_cost::float8 as tray_cost, (p.tray_cost * p.trays)::float8 as total_cost, p.cost_logged_at, p.cost_snapshot->'missing' as cost_missing,
          coalesce(h.trays, 0)::int as trays_harvested, coalesce(h.unweighed, 0)::int as trays_unweighed, p.auto_harvest,
          coalesce(x.trays, 0)::int as trays_discarded,
          (p.trays - coalesce(h.trays, 0) - coalesce(x.trays, 0))::int as trays_remaining,
-         case when g.days_to_harvest is not null then p.sown_on + (g.days_to_harvest::int) end as expected_harvest_on
+         case when g.days_to_harvest is not null then p.sown_on + (g.days_to_harvest::int) end as expected_harvest_on,
+         p.sown_on::text as sown_text, (p.sown_on + g.days_to_harvest::int)::text as expected_text
     from plantings p
     join crops c on c.id = p.crop_id
     left join (select planting_id, sum(trays) as trays, sum(trays) filter (where automatic) as unweighed from harvests where user_id = $1 group by planting_id) h
@@ -158,24 +176,37 @@ const PLANTING_SELECT = `
     left join seed_batches sb on sb.id = p.seed_batch_id and sb.user_id = p.user_id
    where p.user_id = $1`
 
-router.get('/plantings', harvestDue, async (req, res) => {
+router.get('/plantings', upToDate, async (req, res) => {
   const { rows } = await req.db.query(`${PLANTING_SELECT} order by p.sown_on desc, p.id desc`, [req.auth.userId])
-  res.json({ ok: true, plantings: rows })
+  // opens_on..final_on: the cutting days it can be harvested on (harvestplan.js); expected_harvest_on is the day it is fully grown
+  const cut = cuttingDays(await loadSettings(req.db, req.auth.userId)), moves = await loadMoves(req.db, req.auth.userId, 'harvest')
+  // calendar days go out as text: as timestamps they come back a day early whenever the clocks are forward
+  res.json({ ok: true, plantings: rows.map(({ sown_text, expected_text, ...p }) => ({ ...p, sown_on: sown_text, expected_harvest_on: expected_text, ...(expected_text ? cutWindow(sown_text, expected_text, cut, moves) : { opens_on: null, final_on: null }) })) })
 })
 
 router.post('/plantings', async (req, res) => {
   const b = body(req)
   const cropId = id(b.crop_id, 'crop')
-  const sownOn = date(b.sown_on, 'Sown on')
+  const sownOn = b.sown_on == null || b.sown_on === '' ? today() : date(b.sown_on, 'Sown on')
+  if (sownOn > today()) throw new HttpError(400, 'Sown on cannot be in the future. The plan keeps it until you have sown it.')
   const trays = int(b.trays, 'Trays')
-  const seed = num(b.seed_g_per_tray, 'Seed per tray (g)', { min: 0, max: 5000, exclusiveMin: true })
-  const medium = text(b.medium, 'Medium', 100)
+  let seed = num(b.seed_g_per_tray, 'Seed per tray (g)', { min: 0, max: 5000, exclusiveMin: true })
+  let medium = text(b.medium, 'Medium', 100)
   const notes = text(b.notes, 'Notes', 2000)
-  const batchId = optId(b.seed_batch_id, 'seed batch')
+  let batchId = optId(b.seed_batch_id, 'seed batch')
   await cropExists(req.db, cropId)
   const out = await req.db.tx(async (c) => {
     await c.query("select pg_advisory_xact_lock(hashtext('sow:' || $1))", [req.auth.userId])      // a double press is two requests: one at a time
-    await claimBatch(c, req.auth.userId, batchId)
+    // left out altogether = fill it in from the planting guide and the seed on the shelf; sent as null = leave it blank
+    if (!('seed_batch_id' in b)) batchId = await nextBag(c, req.auth.userId, cropId)
+    if (!('seed_g_per_tray' in b) || !('medium' in b)) {
+      const { rows: [g] } = await c.query(
+        `select (select seed_g_per_tray from seed_batches where id=$3 and user_id=$1)::float8 as bag, g.seed_g_per_tray::float8 as guide, g.medium
+           from (select 1) one left join planting_guide g on g.user_id=$1 and g.crop_id=$2`, [req.auth.userId, cropId, batchId])
+      if (!('seed_g_per_tray' in b)) seed = g.bag ?? g.guide
+      if (!('medium' in b)) medium = g.medium
+    }
+    const started = await claimBatch(c, req.auth.userId, batchId)
     // the same sowing logged again (every detail identical) is more trays of it, not another row
     const { rows: [same] } = await c.query(
       `select id, trays from plantings
@@ -186,14 +217,14 @@ router.post('/plantings', async (req, res) => {
     if (same) {
       await c.query('update plantings set trays = trays + $3 where id=$1 and user_id=$2', [same.id, req.auth.userId, trays])
       await logPlantingCost(c, req.auth.userId, same.id, { basis: 'logged late' })               // only fills in a cost that was missing
-      return { id: same.id, trays: same.trays + trays, merged: true }
+      return { id: same.id, trays: same.trays + trays, merged: true, seed_batch_id: batchId, started_bag: started }
     }
     const { rows: [r] } = await c.query(
       `insert into plantings (user_id, crop_id, sown_on, trays, seed_g_per_tray, medium, notes, seed_batch_id)
        values ($1,$2,$3,$4,$5,$6,$7,$8) returning id`,
       [req.auth.userId, cropId, sownOn, trays, seed, medium, notes, batchId])
     await logPlantingCost(c, req.auth.userId, r.id)          // what a tray cost on the day it was sown, written down now
-    return { id: r.id, trays, merged: false }
+    return { id: r.id, trays, merged: false, seed_batch_id: batchId, started_bag: started }
   })
   res.status(out.merged ? 200 : 201).json({ ok: true, ...out })
 })
@@ -213,8 +244,8 @@ router.patch('/plantings/:id', async (req, res) => {
       batch: 'seed_batch_id' in b ? optId(b.seed_batch_id, 'seed batch') : p.seed_batch_id,
       auto: 'auto_harvest' in b ? bool(b.auto_harvest, 'Harvest automatically') : p.auto_harvest,
     }
-    // automatic harvests follow from the date and tray count, so they are worked out again (autoharvest.js) after a correction
-    await c.query('delete from harvests where planting_id=$1 and user_id=$2 and automatic', [pid, req.auth.userId])
+    // automatic harvests follow from the date and tray count, so they are worked out again (autoharvest.js) when one of those is corrected
+    if (next.sown_on !== p.sown_text || next.trays !== p.trays || next.auto !== p.auto_harvest) await c.query('delete from harvests where planting_id=$1 and user_id=$2 and automatic', [pid, req.auth.userId])
     await claimBatch(c, req.auth.userId, next.batch)
     const { rows: [h] } = await c.query(
       `select coalesce(sum(trays),0)::int t, min(harvested_on)::text first from harvests where planting_id=$1 and user_id=$2`, [pid, req.auth.userId])
@@ -236,8 +267,15 @@ router.patch('/plantings/:id', async (req, res) => {
 router.delete('/plantings/:id', async (req, res) => {
   const pid = id(req.params.id)
   await req.db.tx(async (c) => {
-    const { rows: [p] } = await c.query('delete from plantings where id=$1 and user_id=$2 returning crop_id', [pid, req.auth.userId])
+    await c.query('update experiment_trays set planting_id = null where planting_id=$1 and user_id=$2', [pid, req.auth.userId])
+    const { rows: [p] } = await c.query('delete from plantings where id=$1 and user_id=$2 returning crop_id, seed_batch_id', [pid, req.auth.userId])
     if (!p) throw new HttpError(404, 'Planting not found.')   // harvests go with it (FK cascade)
+    // nothing left sown from that bag, so it has not been opened after all
+    if (p.seed_batch_id != null) {
+      await c.query(
+        `update seed_batches b set tracking='waiting' where b.id=$1 and b.user_id=$2 and b.tracking='tracking' and b.used_before_g = 0 and b.start_used_on is null
+            and not exists (select 1 from plantings p where p.seed_batch_id=b.id and p.user_id=b.user_id)`, [p.seed_batch_id, req.auth.userId])
+    }
     await refreshStats(c, req.auth.userId, p.crop_id)
   })
   res.json({ ok: true })
@@ -245,50 +283,84 @@ router.delete('/plantings/:id', async (req, res) => {
 
 // ---- harvest log ---------------------------------------------------------------------------
 const HARVEST_SELECT = `
-  select h.id, h.planting_id, p.crop_id, c.name as crop_name, p.sown_on, h.harvested_on,
+  select h.id, h.planting_id, p.crop_id, c.name as crop_name, p.sown_on::text as sown_on, h.harvested_on::text as harvested_on,
          (h.harvested_on - p.sown_on) as days_to_harvest,
-         h.trays, h.yield_g, round(h.yield_g / h.trays, 1) as yield_g_per_tray, h.automatic, h.notes
+         h.trays, h.yield_g, case when h.yield_g is not null then coalesce(h.weighed_trays, h.trays) end as weighed_trays,
+         h.tray_weights::float8[] as tray_weights,
+         round(h.yield_g / coalesce(h.weighed_trays, h.trays), 1) as yield_g_per_tray, h.automatic, h.notes
     from harvests h
     join plantings p on p.id = h.planting_id and p.user_id = h.user_id
     join crops c on c.id = p.crop_id
    where h.user_id = $1`
 
-router.get('/harvests', harvestDue, async (req, res) => {
+router.get('/harvests', upToDate, async (req, res) => {
   const { rows } = await req.db.query(`${HARVEST_SELECT} order by h.harvested_on desc, h.id desc`, [req.auth.userId])
   res.json({ ok: true, harvests: rows })
 })
 
-// yield_g may be left out: the trays are harvested now and weighed later (never counted in yield averages until then).
-// planting_ids (instead of planting_id) harvests one shelf tile that stands for several sowings of the same crop on the same day: trays are
-// taken from each in turn, and the weight is shared out by trays.
+/** How many of `trays` the weight is for, as stored: null = all of them. */
+function weighedOf(v, trays, yieldG) {
+  if (v == null || v === '') return null
+  const n = int(v, 'Trays weighed')
+  if (yieldG == null) throw new HttpError(400, 'Type the weight of the trays you weighed.')
+  if (n > trays) throw new HttpError(400, `You cannot weigh ${n} trays out of ${trays} harvested.`)
+  return n === trays ? null : n
+}
+
+const total = (ws) => Math.round(ws.reduce((a, b) => a + b, 0) * 1000) / 1000
+
+/** The weight of each tray that was weighed, or null when none were weighed one by one. */
+function trayWeightsOf(v, trays) {
+  if (v == null) return null
+  if (!Array.isArray(v) || !v.length) throw new HttpError(400, 'Type the weight of at least one tray.')
+  if (v.length > trays) throw new HttpError(400, `You cannot weigh ${v.length} trays out of ${trays} harvested.`)
+  return v.map((x) => {
+    const g = num(x, 'Tray weight (g)')
+    if (g == null) throw new HttpError(400, 'Leave out the trays you did not weigh.')
+    return g
+  })
+}
+
+// yield_g may be left out: the trays are harvested now and weighed later, or never (they do not count in yield averages).
+// weighed_trays says how many of the trays yield_g is the weight of (1 of 10, 3 of 10); left out, it is the weight of all of them.
+// tray_weights (instead of both) is one weight per tray weighed, for trays weighed one by one.
+// planting_ids (instead of planting_id) harvests several sowings of one crop: trays are taken from the oldest first, and the weight is shared
+// out by the trays that were weighed (counted from the first trays taken).
 router.post('/harvests', async (req, res) => {
   const b = body(req)
   const many = Array.isArray(b.planting_ids)
   if (many && (!b.planting_ids.length || b.planting_ids.length > 200)) throw new HttpError(400, 'Choose what to harvest.')
   const pids = many ? [...new Set(b.planting_ids.map((x) => id(x, 'planting')))] : [id(b.planting_id, 'planting')]
-  const harvestedOn = date(b.harvested_on, 'Harvested on')
+  const harvestedOn = b.harvested_on == null || b.harvested_on === '' ? today() : date(b.harvested_on, 'Harvested on')
   const trays = int(b.trays, 'Trays')
-  const yieldG = num(b.yield_g, 'Yield (g)', { max: 1e7 })
+  const each = trayWeightsOf(b.tray_weights, trays)
+  const yieldG = each ? total(each) : num(b.yield_g, 'Yield (g)', { max: 1e7 })
+  const weighed = each ? each.length : weighedOf(b.weighed_trays, trays, yieldG) ?? trays
   const notes = text(b.notes, 'Notes', 2000)
   if (harvestedOn > today()) throw new HttpError(400, 'Harvested on cannot be in the future.')
   const out = await req.db.tx(async (c) => {
-    const { rows: ps } = await c.query('select * from plantings where id=any($1::bigint[]) and user_id=$2 order by id for update', [pids, req.auth.userId])
+    // a day that has passed may have been written down by the app: not while it is doing that (automatic.js takes the same lock)
+    if (harvestedOn < today()) await c.query("select pg_advisory_xact_lock(hashtext('automatic:' || $1))", [req.auth.userId])
+    const { rows: ps } = await c.query('select *, sown_on::text as sown from plantings where id=any($1::bigint[]) and user_id=$2 order by id for update', [pids, req.auth.userId])
     if (ps.length !== pids.length) throw new HttpError(404, 'Planting not found.')
-    const sown = (p) => p.sown_on.toISOString().slice(0, 10)
-    if (ps.some((p) => p.crop_id !== ps[0].crop_id || sown(p) !== sown(ps[0]))) throw new HttpError(400, 'Those sowings are not the same crop and day.')
-    if (harvestedOn < sown(ps[0])) throw new HttpError(400, 'Harvested on cannot be before the sown date.')
+    if (ps.some((p) => p.crop_id !== ps[0].crop_id)) throw new HttpError(400, 'Those sowings are not the same crop.')
+    if (ps.some((p) => harvestedOn < p.sown)) throw new HttpError(400, 'Harvested on cannot be before the sown date.')
+    ps.sort((a, b) => a.sown.localeCompare(b.sown) || a.id - b.id)
+    if (harvestedOn < today()) await makeWay(c, req.auth.userId, ps[0].crop_id, harvestedOn, pids)
     const ids = []
-    let left = trays, weightLeft = yieldG
+    let left = trays, toWeigh = yieldG == null ? 0 : weighed, weightLeft = yieldG
     for (const p of ps) {
       const take = ps.length === 1 ? trays : Math.min(left, p.trays - await traysAccountedFor(c, req.auth.userId, p.id))
       if (take <= 0) continue
-      await claimTrays(c, req.auth.userId, p, take)
+      await claimTrays(c, req.auth.userId, p, take, { on: harvestedOn })
       // the last part gets whatever is left of the weight, so the parts always add up to what was typed in
-      const g = yieldG == null ? null : take === left ? weightLeft : Math.round(yieldG * take / trays * 10) / 10
-      if (g != null) weightLeft = Math.round((weightLeft - g) * 1000) / 1000
+      const w = Math.min(take, toWeigh)
+      const own = each && w > 0 ? each.slice(weighed - toWeigh, weighed - toWeigh + w) : null           // each tray's weight goes with its sowing
+      const g = w === 0 ? null : own ? total(own) : w === toWeigh ? weightLeft : Math.round(yieldG * w / weighed * 10) / 10
+      if (g != null) { weightLeft = Math.round((weightLeft - g) * 1000) / 1000; toWeigh -= w }
       const { rows: [h] } = await c.query(
-        'insert into harvests (user_id, planting_id, harvested_on, trays, yield_g, notes) values ($1,$2,$3,$4,$5,$6) returning id',
-        [req.auth.userId, p.id, harvestedOn, take, g, notes])
+        'insert into harvests (user_id, planting_id, harvested_on, trays, yield_g, weighed_trays, notes, tray_weights) values ($1,$2,$3,$4,$5,$6,$7,$8) returning id',
+        [req.auth.userId, p.id, harvestedOn, take, g, w > 0 && w < take ? w : null, notes, own])
       ids.push(h.id)
       left -= take
     }
@@ -303,22 +375,26 @@ router.patch('/harvests/:id', async (req, res) => {
   const hid = id(req.params.id)
   const b = body(req)
   await req.db.tx(async (c) => {
-    const { rows: [h] } = await c.query('select * from harvests where id=$1 and user_id=$2 for update', [hid, req.auth.userId])
+    const { rows: [h] } = await c.query('select *, harvested_on::text as on_text from harvests where id=$1 and user_id=$2 for update', [hid, req.auth.userId])
     if (!h) throw new HttpError(404, 'Harvest not found.')
-    const { rows: [p] } = await c.query('select * from plantings where id=$1 and user_id=$2 for update', [h.planting_id, req.auth.userId])
+    const { rows: [p] } = await c.query('select *, sown_on::text as sown_text from plantings where id=$1 and user_id=$2 for update', [h.planting_id, req.auth.userId])
     const next = {
-      harvested_on: 'harvested_on' in b ? date(b.harvested_on, 'Harvested on') : h.harvested_on.toISOString().slice(0, 10),
+      harvested_on: 'harvested_on' in b ? date(b.harvested_on, 'Harvested on') : h.on_text,
       trays: 'trays' in b ? int(b.trays, 'Trays') : h.trays,
       yield_g: 'yield_g' in b ? num(b.yield_g, 'Yield (g)') : h.yield_g == null ? null : Number(h.yield_g),
       notes: 'notes' in b ? text(b.notes, 'Notes', 2000) : h.notes,
     }
-    if (next.yield_g === null && h.yield_g != null) throw new HttpError(400, 'Yield (g) is required.')
+    // no weight = not weighed after all. A part weight stays a part weight unless you say otherwise.
+    // Tray-by-tray weights stay unless a new weight is sent over them.
+    const each = trayWeightsOf('tray_weights' in b ? b.tray_weights : 'yield_g' in b || 'weighed_trays' in b ? null : h.tray_weights?.map(Number), next.trays)
+    if (each) next.yield_g = total(each)
+    next.weighed = next.yield_g === null ? null : weighedOf(each ? each.length : 'weighed_trays' in b ? b.weighed_trays : h.weighed_trays, next.trays, next.yield_g)
     if (h.automatic && next.yield_g === null && next.trays !== h.trays) throw new HttpError(400, 'Type the weight as well, or delete this row to put the trays back on the shelves.')
     if (next.harvested_on > today()) throw new HttpError(400, 'Harvested on cannot be in the future.')
-    if (next.harvested_on < p.sown_on.toISOString().slice(0, 10)) throw new HttpError(400, 'Harvested on cannot be before the sown date.')
-    await claimTrays(c, req.auth.userId, p, next.trays, { exceptHarvest: hid })
-    await c.query('update harvests set harvested_on=$3, trays=$4, yield_g=$5, notes=$6, automatic=automatic and $5::numeric is null where id=$1 and user_id=$2',
-      [hid, req.auth.userId, next.harvested_on, next.trays, next.yield_g, next.notes])                    // weighed = an ordinary harvest
+    if (next.harvested_on < p.sown_text) throw new HttpError(400, 'Harvested on cannot be before the sown date.')
+    await claimTrays(c, req.auth.userId, p, next.trays, { on: next.harvested_on, exceptHarvest: hid })
+    await c.query('update harvests set harvested_on=$3, trays=$4, yield_g=$5, notes=$6, weighed_trays=$7, tray_weights=$8, automatic=automatic and $5::numeric is null where id=$1 and user_id=$2',
+      [hid, req.auth.userId, next.harvested_on, next.trays, next.yield_g, next.notes, next.weighed, each])      // weighed = an ordinary harvest
     await refreshStats(c, req.auth.userId, p.crop_id)
   })
   res.json({ ok: true })
@@ -342,7 +418,7 @@ router.delete('/harvests/:id', async (req, res) => {
 const REASONS = ['mould', 'damping_off', 'pests', 'dried_out', 'poor_germination', 'contamination', 'overgrown', 'unsold', 'other']
 const DISCARD_SELECT = `
   select d.id, d.planting_id, p.crop_id, c.name as crop_name, p.sown_on::text as sown_on, d.discarded_on::text as discarded_on,
-         d.trays, d.reason, d.notes
+         d.trays, d.reason, d.notes, d.check_note, d.checked_on::text as checked_on
     from discards d
     join plantings p on p.id = d.planting_id and p.user_id = d.user_id
     join crops c on c.id = p.crop_id
@@ -366,7 +442,7 @@ router.post('/discards', async (req, res) => {
     const { rows: [p] } = await c.query("select id, sown_on::text as sown_on, trays from plantings where id=$1 and user_id=$2 for update", [pid, req.auth.userId])
     if (!p) throw new HttpError(404, 'Planting not found.')
     if (on < p.sown_on) throw new HttpError(400, 'Discarded on cannot be before the sown date.')
-    await claimTrays(c, req.auth.userId, p, trays)
+    await claimTrays(c, req.auth.userId, p, trays, { on })
     const { rows: [d] } = await c.query(
       'insert into discards (user_id, planting_id, discarded_on, trays, reason, notes) values ($1,$2,$3,$4,$5,$6) returning id',
       [req.auth.userId, pid, on, trays, reason, notes])
@@ -391,10 +467,17 @@ router.patch('/discards/:id', async (req, res) => {
     if (!REASONS.includes(next.reason)) throw new HttpError(400, `Reason must be one of: ${REASONS.join(', ')}.`)
     if (next.on > today()) throw new HttpError(400, 'Discarded on cannot be in the future.')
     if (next.on < p.sown_on) throw new HttpError(400, 'Discarded on cannot be before the sown date.')
-    await claimTrays(c, req.auth.userId, p, next.trays, { exceptDiscard: did })
+    await claimTrays(c, req.auth.userId, p, next.trays, { on: next.on, exceptDiscard: did })
     await c.query('update discards set discarded_on=$3, trays=$4, reason=$5, notes=$6 where id=$1 and user_id=$2',
       [did, req.auth.userId, next.on, next.trays, next.reason, next.notes])
   })
+  res.json({ ok: true })
+})
+
+// "Yes, they were lost": the question about it is answered and stops being asked. The record itself is not changed.
+router.post('/discards/:id/checked', async (req, res) => {
+  const { rowCount } = await req.db.query('update discards set checked_on = $3 where id=$1 and user_id=$2', [id(req.params.id), req.auth.userId, today()])
+  if (!rowCount) throw new HttpError(404, 'Discard not found.')
   res.json({ ok: true })
 })
 
@@ -614,8 +697,10 @@ router.delete('/seed-batches/:id', async (req, res) => {
   const bid = id(req.params.id)
   await req.db.tx(async (c) => {
     await c.query('update plantings set seed_batch_id = null where seed_batch_id=$1 and user_id=$2', [bid, req.auth.userId])
-    const { rowCount } = await c.query('delete from seed_batches where id=$1 and user_id=$2', [bid, req.auth.userId])
-    if (!rowCount) throw new HttpError(404, 'Seed batch not found.')
+    const { rows: [b] } = await c.query('delete from seed_batches where id=$1 and user_id=$2 returning purchase_id', [bid, req.auth.userId])
+    if (!b) throw new HttpError(404, 'Seed batch not found.')
+    // ?purchase=true also forgets that it was bought (it was added by mistake); otherwise the money spent stays in your costs
+    if (req.query.purchase === 'true' && b.purchase_id != null) await c.query('delete from purchases where id=$1 and user_id=$2', [b.purchase_id, req.auth.userId])
   })
   res.json({ ok: true })
 })

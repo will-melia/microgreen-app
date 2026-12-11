@@ -8,9 +8,11 @@ import { errorHandler } from './auth/middleware.js'
 import { router as authRouter } from './auth/routes.js'
 import { adminRouter } from './auth/admin.js'
 import { oauthRouter } from './auth/oauth.js'
+import { saving } from './automatic.js'
 import { router as growRouter } from './grow.js'
 import { router as onboardingRouter } from './onboarding.js'
 import { router as settingsRouter } from './settings.js'
+import { router as daysRouter } from './days.js'
 import { router as cropsRouter } from './crops.js'
 import { router as costsRouter } from './costs.js'
 import { router as salesRouter } from './sales.js'
@@ -39,6 +41,7 @@ export function createApp() {
     }
   })
 
+  app.use(saving)
   app.use('/api/auth/oauth', oauthRouter)
   app.use('/api/auth', authRouter)
   app.use('/api/admin', adminRouter)
@@ -46,7 +49,7 @@ export function createApp() {
   app.use('/api/billing', billingRouter)
   // Everything below needs a signed-in user and runs its queries as that user (req.db, row-level security).
   // (reports before sales: /rota/week must win over /rota/:id)
-  for (const r of [settingsRouter, cropsRouter, growRouter, costsRouter, reportsRouter, salesRouter, productsRouter, ordersRouter, packingRouter, experimentsRouter]) {
+  for (const r of [settingsRouter, daysRouter, cropsRouter, growRouter, costsRouter, reportsRouter, salesRouter, productsRouter, ordersRouter, packingRouter, experimentsRouter]) {
     app.use('/api', r)
   }
   app.use('/api', (_req, res) => res.status(404).json({ ok: false, error: 'Not found.' }))

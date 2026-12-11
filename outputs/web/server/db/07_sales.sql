@@ -268,6 +268,31 @@ do $$ begin
   alter table orders drop column if exists paid_on;
 end $$;
 
+-- The day something was handed over and the day it was booked in the accounts can differ.
+--   delivery_date  the physical delivery: what the week view, packing, harvest and sowing plans use
+--   booked_on      the accounting date when it is not the delivery date; sales and money reports use it
+--   date_verified  false = only the accounting date is known, so delivery_date is a stand-in for it
+--   is_estimate    the quantities are a planning figure nobody has confirmed (kept as a draft, so it is not money owed)
+--   import_ref     where an imported order came from, so importing the same thing again never makes a second one
+alter table orders add column if not exists booked_on date;
+alter table orders add column if not exists date_verified boolean not null default true;
+alter table orders add column if not exists is_estimate boolean not null default false;
+alter table orders add column if not exists import_ref text check (char_length(import_ref) <= 80);
+create unique index if not exists orders_import_ref_once on orders (user_id, import_ref) where import_ref is not null;
+-- a day somebody has set is a verified one, and an order somebody has confirmed is no longer an estimate
+create or replace function orders_facts() returns trigger language plpgsql as $$
+begin
+  if new.delivery_date is distinct from old.delivery_date then new.date_verified := true; end if;
+  if new.status is distinct from old.status and new.status in ('confirmed','delivered') then
+    -- an estimate that has been confirmed in time is an ordinary order again, marked delivered by itself once its day passes
+    if old.is_estimate and new.status = 'confirmed' and new.delivery_date >= current_date then new.auto_deliver := true; end if;
+    new.is_estimate := false;
+  end if;
+  return new;
+end $$;
+drop trigger if exists orders_facts_trg on orders;
+create trigger orders_facts_trg before update of delivery_date, status on orders for each row execute function orders_facts();
+
 -- ---- derived figures -----------------------------------------------------------------------------------
 -- Views run with their owner's rights, which skips row-level security, so each view filters its root table by app_user()
 -- itself. Outside a request (app.user_id not set) a view returns nothing.
@@ -275,6 +300,7 @@ end $$;
 -- Value of each order and what is still owed. Cancelled and draft orders owe nothing yet.
 create view order_totals as
 select o.id as order_id, o.user_id, o.customer_id, o.delivery_date, o.source, o.status,
+       coalesce(o.booked_on, o.delivery_date) as sales_date,
        coalesce(l.total, 0) as lines_total,
        o.delivery_charge,
        coalesce(l.total, 0) + o.delivery_charge as total,
@@ -288,23 +314,25 @@ select o.id as order_id, o.user_id, o.customer_id, o.delivery_date, o.source, o.
                        from order_payments where order_id = o.id and user_id = o.user_id) p on true
  where o.user_id = app_user();
 
--- One row per customer: how much they buy, what they owe, when they last ordered.
+-- One row per customer: how much they buy, what they owe, when they last ordered. Deliveries still to come are not sales or debts yet
+-- (standing orders are made into orders weeks ahead), unless they have already been invoiced.
 create view customer_sales as
 select c.user_id, c.id as customer_id, c.name, c.order_pattern, c.active,
-       (count(t.order_id) filter (where t.status in ('confirmed','delivered')))::int as orders,
-       coalesce(sum(t.total) filter (where t.status in ('confirmed','delivered')), 0) as total_sold,
-       coalesce(sum(t.balance_owed), 0) as balance_owed,
-       max(t.delivery_date) filter (where t.status in ('confirmed','delivered')) as last_delivery,
-       min(t.delivery_date) filter (where t.balance_owed > 0) as oldest_unpaid_delivery
+       (count(t.order_id) filter (where t.status in ('confirmed','delivered') and t.sales_date <= current_date))::int as orders,
+       coalesce(sum(t.total) filter (where t.status in ('confirmed','delivered') and t.sales_date <= current_date), 0) as total_sold,
+       coalesce(sum(t.balance_owed) filter (where t.sales_date <= current_date or o.invoice_ref is not null), 0) as balance_owed,
+       max(t.sales_date) filter (where t.status in ('confirmed','delivered') and t.sales_date <= current_date) as last_delivery,
+       min(t.sales_date) filter (where t.balance_owed > 0 and (t.sales_date <= current_date or o.invoice_ref is not null)) as oldest_unpaid_delivery
   from customers c
   left join order_totals t on t.customer_id = c.id and t.user_id = c.user_id
+  left join orders o on o.id = t.order_id and o.user_id = t.user_id
  where c.user_id = app_user()
  group by c.user_id, c.id;
 
 -- Weekly sales, one row per week and customer. Weeks start on Monday (by delivery date). Counts confirmed and delivered orders
 -- only, the same as profit. revenue = what was sold (after returns) + delivery charges. Derived, never typed in.
 create view weekly_sales as
-select t.user_id, date_trunc('week', t.delivery_date)::date as week_start, t.customer_id, c.name as customer_name,
+select t.user_id, date_trunc('week', t.sales_date)::date as week_start, t.customer_id, c.name as customer_name,
        count(*)::int as orders,
        coalesce(sum(u.items), 0)::int as items_sold,
        sum(t.lines_total) as lines_revenue, sum(t.delivery_charge) as delivery_charges, sum(t.total) as revenue,
@@ -313,16 +341,16 @@ select t.user_id, date_trunc('week', t.delivery_date)::date as week_start, t.cus
   join customers c on c.id = t.customer_id and c.user_id = t.user_id
   left join lateral (select sum(qty_sold) as items from order_lines where order_id = t.order_id and user_id = t.user_id) u on true
  where t.status in ('confirmed','delivered')
- group by t.user_id, date_trunc('week', t.delivery_date), t.customer_id, c.name;
+ group by t.user_id, date_trunc('week', t.sales_date), t.customer_id, c.name;
 
 -- The same weeks, one row per crop: what sold of each crop and what it earned (delivery charges are not crop sales).
 create view weekly_sales_by_crop as
-select o.user_id, date_trunc('week', o.delivery_date)::date as week_start, l.crop_id, cr.name as crop_name,
+select o.user_id, date_trunc('week', coalesce(o.booked_on, o.delivery_date))::date as week_start, l.crop_id, cr.name as crop_name,
        sum(l.qty_sold)::int as items_sold, sum(l.line_total) as revenue, count(distinct o.customer_id)::int as customers
   from orders o
   join order_lines l on l.order_id = o.id and l.user_id = o.user_id
   join crops cr on cr.id = l.crop_id
  where o.user_id = app_user() and o.status in ('confirmed','delivered')
- group by o.user_id, date_trunc('week', o.delivery_date), l.crop_id, cr.name;
+ group by o.user_id, date_trunc('week', coalesce(o.booked_on, o.delivery_date)), l.crop_id, cr.name;
 
 -- (rota_due() lives in 09_products.sql: standing-order lines can be a crop or a product.)

@@ -1,33 +1,57 @@
-// Automatic harvest: a tray older than its crop's days to harvest (planting_guide) is written down as harvested, on the day it was due.
+// Automatic harvest: once a cutting day has passed, what the harvest plan (harvestplan.js) said to cut that day is written down as harvested on
+// that day. Only sowings with auto_harvest on; the others still count in the plan, so a tray is never planned twice.
 // It is marked automatic and has no weight (yield_g null), so it never touches yield averages. Crops with no days to harvest are never harvested automatically.
-// It runs just before anything that shows trays is read, so there is no timer to keep alive.
-const today = () => new Date().toISOString().slice(0, 10)
+// It runs with the other automatic steps (automatic.js). It only ever adds, and a day
+// that already has a harvest of the crop, logged by somebody or by the app, is left as it is (bar trays on their last day).
+import { addDays, cutWindow, cuttingDays, onTheShelf, planFor, todayIso } from './harvestplan.js'
+import { loadSettings } from './settings.js'
+import { loadMoves } from './days.js'
 
-const DUE = `
-  select p.id, (p.sown_on + g.days_to_harvest::int)::text as due_on, (p.trays - coalesce(h.t, 0) - coalesce(x.t, 0))::int as left
-    from plantings p
-    join planting_guide g on g.crop_id = p.crop_id and g.user_id = p.user_id and g.days_to_harvest is not null
-    left join (select planting_id, sum(trays) as t from harvests where user_id = $1 group by 1) h on h.planting_id = p.id
-    left join (select planting_id, sum(trays) as t from discards where user_id = $1 group by 1) x on x.planting_id = p.id
-   where p.user_id = $1 and p.auto_harvest and p.sown_on + g.days_to_harvest::int < $2::date
-     and p.trays - coalesce(h.t, 0) - coalesce(x.t, 0) > 0`
-
-/** Harvest everything that is overdue. Returns how many plantings were touched. */
+/** Write down every passed cutting day, in order. Returns how many plantings were touched. */
 export async function autoHarvest(c, userId) {
-  const { rows: found } = await c.query(DUE, [userId, today()])
-  if (!found.length) return 0
+  const today = todayIso()
+  const opened = (s) => s.opens_on < today
+  const found = (await onTheShelf(c, userId)).sowings.filter(opened)
+  if (!found.some((s) => s.auto_harvest)) return 0
   // two pages loading at once both get here: take the plantings one at a time, then look again at what is really left
-  await c.query('select 1 from plantings where user_id = $1 and id = any($2::bigint[]) order by id for update', [userId, found.map((r) => r.id)])
-  const { rows: due } = await c.query(`${DUE} and p.id = any($3::bigint[])`, [userId, today(), found.map((r) => r.id)])
-  for (const p of due) {
-    const { rowCount } = await c.query('update harvests set trays = trays + $3 where planting_id = $1 and user_id = $2 and automatic', [p.id, userId, p.left])
-    if (!rowCount) await c.query('insert into harvests (user_id, planting_id, harvested_on, trays, yield_g, automatic) values ($1, $2, $3, $4, null, true)', [userId, p.id, p.due_on, p.left])
+  const ids = found.map((s) => s.planting_id)
+  await c.query('select 1 from plantings where user_id = $1 and id = any($2::bigint[]) order by id for update', [userId, ids])
+  const shelf = await onTheShelf(c, userId, ids)
+  const sowings = shelf.sowings.filter(opened), auto = new Set(sowings.filter((s) => s.auto_harvest).map((s) => s.planting_id))
+  if (!auto.size) return 0
+  const from = sowings.filter((s) => s.auto_harvest).map((s) => s.opens_on).sort()[0]
+  const touched = new Set()
+  for (const day of await planFor(c, userId, { ...shelf, sowings, from, to: addDays(today, -1), passed: true })) {
+    for (const p of day.items.flatMap((i) => i.parts)) {
+      if (!p.trays || !auto.has(p.planting_id)) continue
+      // one automatic row per sowing and day
+      const { rowCount } = await c.query('update harvests set trays = trays + $4 where planting_id = $1 and user_id = $2 and automatic and harvested_on = $3', [p.planting_id, userId, day.date, p.trays])
+      if (!rowCount) await c.query('insert into harvests (user_id, planting_id, harvested_on, trays, yield_g, automatic) values ($1, $2, $3, $4, null, true)', [userId, p.planting_id, day.date, p.trays])
+      touched.add(p.planting_id)
+    }
   }
-  return due.length
+  return touched.size
 }
 
-/** Express step for routes that show trays: bring the automatic harvests up to date first. */
-export async function harvestDue(req, _res, next) {
-  await req.db.tx((c) => autoHarvest(c, req.auth.userId))
-  next()
+const AUTOMATIC = `
+  select h.id, h.planting_id, h.harvested_on::text as harvested_on, p.sown_on::text as sown_on, g.days_to_harvest::int as days
+    from harvests h join plantings p on p.id = h.planting_id and p.user_id = h.user_id
+    left join planting_guide g on g.crop_id = p.crop_id and g.user_id = p.user_id
+   where h.user_id = $1 and p.crop_id = $2 and h.automatic`
+async function putBack(c, userId, cropId, which) {
+  const { rows } = await c.query(AUTOMATIC, [userId, cropId])
+  if (!rows.length) return
+  const cut = cuttingDays(await loadSettings(c, userId)), moves = await loadMoves(c, userId, 'harvest')
+  const ids = rows.filter((h) => which(h, h.days == null ? null : cutWindow(h.sown_on, addDays(h.sown_on, h.days), cut, moves), cut)).map((h) => h.id)
+  if (ids.length) await c.query('delete from harvests where id = any($1::bigint[]) and user_id = $2', [ids, userId])
 }
+
+/**
+ * Somebody is saying what was really cut of a crop on a day that has passed, so what the app wrote down for that day makes way for it (its trays
+ * go back on the shelf for the next cutting day). Other sowings on their last day stay as they are. With no cutting days set nothing moves.
+ */
+export const makeWay = (c, userId, cropId, day, plantingIds) =>
+  putBack(c, userId, cropId, (h, w, cut) => cut.length > 0 && h.harvested_on === day && (plantingIds.includes(h.planting_id) || !w || w.final_on > day))
+
+/** After a longer growing time: trays harvested automatically from a sowing that is not ready yet go back on the shelf. */
+export const notReadyYet = (c, userId, cropId) => putBack(c, userId, cropId, (_h, w) => w != null && w.opens_on >= todayIso())

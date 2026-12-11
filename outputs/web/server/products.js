@@ -4,18 +4,30 @@ import { HttpError } from './auth/validate.js'
 import { body, bool, date, f, id as idOf, num, optId, text } from './input.js'
 import { crud } from './crud.js'
 import { productUnitCostAsOf } from './snapshots.js'
+import { todayIso } from './dates.js'
 
 // Products: what you sell (a "Salad box"), which microgreens go in one unit and how many grams of each, and which packaging
 // items one unit uses. Everything is per user (req.db). Packaging cost is derived from the latest purchase prices, never typed in.
+//
+// active = false is archived: off sale, still named on old orders, can be brought back. only_for = made for one customer. shelved = on sale but
+// off the main list. `used` says what refers to a product (why it cannot be deleted), and `unpriced` names who has a coming order for it with no price.
 export const router = Router()
 router.use(scoped)
 
 const MAX_LINES = 50
-const todayIso = () => new Date().toISOString().slice(0, 10)
 
 // One query returns products with their crop lines and packaging lines nested; totals are added in JS.
 const SELECT = `
-  select p.id, p.name, p.description, p.active, p.notes, p.created_at, p.updated_at,
+  select p.id, p.name, p.description, p.active, p.one_off, p.notes, p.created_at, p.updated_at, p.only_for, p.shelved,
+    (select cu.name from customers cu where cu.id = p.only_for and cu.user_id = p.user_id) as only_for_name,
+    (select jsonb_build_object(
+              'orders', count(distinct o.id), 'coming', count(distinct o.id) filter (where o.delivery_date >= current_date), 'last_on', max(o.delivery_date) filter (where o.delivery_date <= current_date),
+              'standing', (select count(*) from customer_rota r where r.product_id = p.id and r.user_id = p.user_id and (r.valid_to is null or r.valid_to >= current_date)))
+       from order_lines l join orders o on o.id = l.order_id and o.user_id = l.user_id
+      where l.product_id = p.id and l.user_id = p.user_id and o.status <> 'cancelled') as used,
+    coalesce((select jsonb_agg(distinct cu.name)
+                from order_lines l join orders o on o.id = l.order_id and o.user_id = l.user_id join customers cu on cu.id = o.customer_id and cu.user_id = o.user_id
+               where l.product_id = p.id and l.user_id = p.user_id and o.status = 'draft' and o.delivery_date >= current_date and l.unit_price = 0), '[]'::jsonb) as unpriced,
     coalesce((select jsonb_agg(jsonb_build_object('id', pc.id, 'crop_id', pc.crop_id, 'crop_name', c.name, 'grams', pc.grams::float8,
                                -- a mix carries the allergens of everything in it, as well as its own
                                'allergens', (select coalesce(jsonb_agg(distinct a), '[]'::jsonb) from (
@@ -76,7 +88,7 @@ function lines(list, key, val, label, { max }) {
   })
 }
 
-async function writeLines(c, userId, productId, b) {
+export async function writeLines(c, userId, productId, b) {
   if ('crops' in b) {
     const rows = lines(b.crops, 'crop_id', 'grams', 'Microgreens', { max: 100000 })
     await c.query('delete from product_crops where user_id = $1 and product_id = $2', [userId, productId])
@@ -141,7 +153,8 @@ async function writePrices(c, userId, productId, b) {
 }
 
 router.get('/products', async (req, res) => {
-  let items = await load(req.db, req.auth.userId)
+  const oneOff = req.query.one_off === 'true'                    // one-offs belong to a single order, so they are only listed when asked for
+  let items = (await load(req.db, req.auth.userId)).filter((p) => p.one_off === oneOff)
   if (req.query.active === 'true') items = items.filter((p) => p.active)
   if (req.query.active === 'false') items = items.filter((p) => !p.active)
   res.json({ ok: true, count: items.length, items })
@@ -151,7 +164,7 @@ router.get('/products', async (req, res) => {
 // reasons in `missing` when something has no price, recipe or harvest yet. Orders keep the cost they were logged with, not this.
 router.get('/products/costs', async (req, res) => {
   const items = await req.db.tx(async (c) => {
-    const { rows } = await c.query('select id from products where user_id = $1 and active order by id', [req.auth.userId])
+    const { rows } = await c.query('select id from products where user_id = $1 and active and not one_off order by id', [req.auth.userId])
     const memo = new Map(), out = []
     for (const p of rows) {
       const { unit_cost, snapshot } = await productUnitCostAsOf(c, req.auth.userId, p.id, todayIso(), memo)
@@ -168,7 +181,16 @@ router.get('/products/:id', async (req, res) => {
   res.json({ ok: true, item })
 })
 
-// Create: { name*, description, notes, active, crops: [{ crop_id, grams }], packaging: [{ item_id, qty }],
+/** Who a product is made for, or null for anybody. */
+async function onlyFor(c, userId, value) {
+  const cid = optId(value, 'customer')
+  if (cid == null) return null
+  const { rows: [r] } = await c.query('select 1 from customers where id = $1 and user_id = $2', [cid, userId])
+  if (!r) throw new HttpError(400, 'That customer is not on your list.')
+  return cid
+}
+
+// Create: { name*, description, notes, active, only_for, shelved, crops: [{ crop_id, grams }], packaging: [{ item_id, qty }],
 //           default_price, customer_prices: [{ customer_id, unit_price }] }
 router.post('/products', async (req, res) => {
   const b = body(req)
@@ -178,8 +200,8 @@ router.post('/products', async (req, res) => {
   const active = 'active' in b && b.active !== '' && b.active != null ? bool(b.active, 'Active') : true
   const pid = await req.db.tx(async (c) => {
     const { rows: [p] } = await c.query(
-      'insert into products (user_id, name, description, active, notes) values ($1,$2,$3,$4,$5) returning id',
-      [req.auth.userId, name, description, active, notes])
+      'insert into products (user_id, name, description, active, notes, only_for, shelved) values ($1,$2,$3,$4,$5,$6,$7) returning id',
+      [req.auth.userId, name, description, active, notes, await onlyFor(c, req.auth.userId, b.only_for), b.shelved == null ? null : bool(b.shelved, 'Off the main list')])
     await writeLines(c, req.auth.userId, p.id, b)
     await writePrices(c, req.auth.userId, p.id, b)
     return p.id
@@ -200,14 +222,16 @@ router.patch('/products/:id', async (req, res) => {
       description: 'description' in b ? text(b.description, 'Description', 1000) : prev.description,
       notes: 'notes' in b ? text(b.notes, 'Notes', 2000) : prev.notes,
       active: 'active' in b ? bool(b.active, 'Active') : prev.active,
+      only_for: 'only_for' in b ? await onlyFor(c, req.auth.userId, b.only_for) : prev.only_for,
+      shelved: 'shelved' in b ? (b.shelved == null ? null : bool(b.shelved, 'Off the main list')) : prev.shelved,
     }
     if (!next.name) throw new HttpError(400, 'Name is required.')
     if (prev.active && !next.active) {
       const { rows: [r] } = await c.query('select count(*)::int as n from customer_rota where user_id = $1 and product_id = $2 and (valid_to is null or valid_to >= current_date)', [req.auth.userId, pid])
       if (r.n) throw new HttpError(409, `${prev.name} is still on ${r.n} standing order${r.n === 1 ? '' : 's'}. End ${r.n === 1 ? 'it' : 'them'} first (Customers, Standing orders), or it would keep being ordered.`)
     }
-    await c.query('update products set name=$3, description=$4, notes=$5, active=$6 where id=$1 and user_id=$2',
-      [pid, req.auth.userId, next.name, next.description, next.notes, next.active])
+    await c.query('update products set name=$3, description=$4, notes=$5, active=$6, only_for=$7, shelved=$8 where id=$1 and user_id=$2',
+      [pid, req.auth.userId, next.name, next.description, next.notes, next.active, next.only_for, next.shelved])
     await writeLines(c, req.auth.userId, pid, b)
     await writePrices(c, req.auth.userId, pid, b)
   })

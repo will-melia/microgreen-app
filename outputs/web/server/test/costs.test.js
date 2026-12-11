@@ -61,7 +61,7 @@ test('overheads: frequency to daily, electricity estimate, labour opt-in', async
   close(await day(rent), 1)
   close(await day(power), 0.3)
   assert.equal(await day(labour), undefined)           // excluded until opted in
-  await q('insert into cost_settings (user_id,include_labour) values ($1,true)', [userId])
+  await q('insert into cost_settings (user_id,include_labour) values ($1,true) on conflict (user_id) do update set include_labour = true', [userId])
   close(await day(labour), 10)
 })
 

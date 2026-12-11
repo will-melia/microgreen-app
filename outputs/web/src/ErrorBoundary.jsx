@@ -7,12 +7,12 @@ export default class ErrorBoundary extends Component {
   render() {
     if (!this.state.error) return this.props.children
     return (
-      <div className="dash"><section className="card" role="alert">
+      <section className="panel" role="alert">
         <h1>This page hit a problem</h1>
-        <p style={{ margin: '8px 0 14px' }}>Your data is safe: everything you saved is still there. Try again, or carry on with another page.</p>
+        <p style={{ margin: '8px 0 14px' }}>Everything you saved is still there. Try again, or carry on with another page.</p>
         <p className="mono muted" style={{ marginBottom: 14 }}>{String(this.state.error?.message ?? this.state.error)}</p>
-        <button type="button" onClick={() => this.setState({ error: null })}>Try again</button>
-      </section></div>
+        <button type="button" className="btn primary" onClick={() => this.setState({ error: null })}>Try again</button>
+      </section>
     )
   }
 }

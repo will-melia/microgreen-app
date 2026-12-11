@@ -1,141 +1,110 @@
-import { useEffect, useRef, useState } from 'react'
-import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
+import Icon from './art/icons.jsx'
+import Adding from './Adding.jsx'
 import Costs from './Costs.jsx'
 import Crops from './Crops.jsx'
-import Customers from './Customers.jsx'
-import Dashboard from './Dashboard.jsx'
+import Customers, { Prospects } from './Customers.jsx'
 import ErrorBoundary from './ErrorBoundary.jsx'
-import FarmProfile from './FarmProfile.jsx'
-import FarmWeek from './FarmWeek.jsx'
-import Forecast from './Forecast.jsx'
 import Gate from './Gate.jsx'
-import Grow from './Grow.jsx'
-import Orders from './Orders.jsx'
-import Packing from './Packing.jsx'
+import History from './History.jsx'
+import Money, { Owed } from './Money.jsx'
+import Orders, { AllOrders } from './Orders.jsx'
+import Pack from './Pack.jsx'
 import Paper from './Paper.jsx'
 import Products from './Products.jsx'
-import Sales from './Sales.jsx'
-import SeedBatches from './SeedBatches.jsx'
-import Settings from './Settings.jsx'
-import TrayLog from './TrayLog.jsx'
-import { api } from './auth.jsx'
-import { preloadAll, useResource } from './data.jsx'
-import { PageHead } from './ui.jsx'
-import './App.css'
-import './Pages.css'
+import Seed from './Seed.jsx'
+import Setup from './Setup.jsx'
+import Standing from './Standing.jsx'
+import Today from './Today.jsx'
+import Trays, { ToSow } from './Trays.jsx'
+import Trials from './Trials.jsx'
+import { Add } from './nav.jsx'
+import { keys, preloadAll, useResource } from './data.jsx'
+import { Messages, Sheet } from './kit.jsx'
+import { setCurrency } from './lib.js'
 
-// Every page is bundled up front (no lazy loading) and every page's data is preloaded after sign-in (data.jsx), so moving between
-// pages is a client-side route change that shows its content immediately: no page reload, no spinner, no waiting.
-const PAGES = [
-  ['/', 'Home', true],
-  ['/tray-log', 'Tray log'],
-  ['/orders', 'Orders'],
-  ['/packing', 'Packing'],
-  ['/sales', 'Sales'],
-  ['/forecast', 'Forecast'],
-  ['/seed-batches', 'Seed batches'],
-  ['/customers', 'Customers'],
-  ['/products', 'Products'],
-  ['/costs', 'Costs'],
-  ['/crops', 'Crops'],
-  ['/growing', 'Planting guide'],
+// Eight places, one for each thing you think about. Everything is bundled and its data preloaded after sign-in, so moving between them is instant.
+const PLACES = [
+  ['/', 'Today', 'today'], ['/trays', 'Trays', 'trays'], ['/orders', 'Orders', 'orders'], ['/customers', 'Customers', 'customers'],
+  ['/products', 'Products', 'products'], ['/crops', 'Crops', 'crops'], ['/money', 'Money', 'money'], ['/setup', 'Setup', 'setup'],
 ]
-
-function ScrollTop() {
-  const { pathname } = useLocation()
-  useEffect(() => { window.scrollTo(0, 0) }, [pathname])
-  return null
-}
-
-const Legacy = ({ title, sub, children }) => (
-  <div className="dash"><PageHead title={title} sub={sub} /><section className="card grow-card">{children}</section></div>
-)
-
-const initials = (name) => (name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()
-
-// Avatar button in the top bar. Opens a small menu holding Farm profile and Sign out.
-function AccountMenu({ user, signOut }) {
-  const [open, setOpen] = useState(false)
-  const box = useRef(null)
-  const navigate = useNavigate()
-  const onProfile = useLocation().pathname === '/farm-profile'
-  useEffect(() => {
-    if (!open) return
-    const away = (e) => { if (!box.current?.contains(e.target)) setOpen(false) }
-    const esc = (e) => { if (e.key === 'Escape') { setOpen(false); box.current?.querySelector('.avatar')?.focus() } }
-    document.addEventListener('mousedown', away)
-    document.addEventListener('keydown', esc)
-    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc) }
-  }, [open])
-  return (
-    <div className="avatar-wrap" ref={box}>
-      <button className={`plain avatar${onProfile ? ' on' : ''}`} aria-label="Account menu" aria-haspopup="menu" aria-expanded={open} title={user.displayName} onClick={() => setOpen(!open)}>
-        {initials(user.displayName)}
-      </button>
-      {open && (
-        <div className="menu" role="menu">
-          <div className="menu-who">{user.displayName}</div>
-          <button className="plain menu-item" role="menuitem" onClick={() => { setOpen(false); navigate('/farm-profile') }}>Farm profile</button>
-          <button className="plain menu-item" role="menuitem" onClick={() => { setOpen(false); signOut() }}>Sign out</button>
-        </div>
-      )}
-    </div>
-  )
-}
+const OLD = { '/tray-log': '/trays', '/packing': '/orders/pack', '/sales': '/money', '/forecast': '/trays/to-sow', '/seed-batches': '/trays/seed', '/costs': '/money/costs', '/growing': '/crops', '/trials': '/crops/trials', '/settings': '/setup', '/farm-week': '/setup', '/farm-profile': '/setup' }
 
 function Shell({ user, signOut, reloadUser }) {
-  const profile = useResource('/api/onboarding', () => api('/api/onboarding')).data
-  const farm = profile?.farm
+  const me = useResource(keys.me).data
+  const currency = useResource(keys.settings).data?.settings.currency
+  setCurrency(currency ?? 'GBP')
   const navigate = useNavigate()
   const { pathname } = useLocation()
-  // A new account has no farm details yet: take it to its profile page once, instead of a setup wizard.
-  useEffect(() => { if (profile && !profile.farm && pathname === '/') navigate('/farm-profile', { replace: true }) }, [profile, pathname, navigate])
+  const [adding, setAdding] = useState(null)
+  const [menu, setMenu] = useState(false)
+  const add = useMemo(() => (what, props) => setAdding({ what: what ?? 'choose', props, n: Date.now() }), [])
+  // A new account has no farm details yet: take it to Setup once, instead of a wizard.
+  useEffect(() => { if (me && !me.farm && pathname === '/') navigate('/setup', { replace: true }) }, [me, pathname, navigate])
   useEffect(() => { preloadAll() }, [])
+  useEffect(() => { window.scrollTo(0, 0) }, [pathname])
+  const on = (to) => (to === '/' ? pathname === '/' : pathname.startsWith(to))
 
   return (
-    <div className="shell">
-      <header className="topbar">
-        <div className="topbar-in">
-          <div className="brand"><span className="brand-mark" aria-hidden="true" />{farm?.name || 'Microgreen App'}</div>
-          <div className="account">
-            <NavLink to="/farm-week" className="plain textbtn">Farm week</NavLink>
-            <NavLink to="/settings" className="plain textbtn">Settings</NavLink>
-            <AccountMenu user={user} signOut={signOut} />
-          </div>
-          <nav aria-label="Main">
-            {PAGES.map(([to, label, end]) => (
-              <NavLink key={to} to={to} end={end} className={({ isActive }) => `plain navlink${isActive ? ' on' : ''}`}>{label}</NavLink>
-            ))}
-          </nav>
-        </div>
-      </header>
-      <main className="page">
-        <ScrollTop />
-        <ErrorBoundary key={pathname}>
-        <Routes>
-          <Route path="/" element={<Dashboard user={user} />} />
-          <Route path="/tray-log" element={<TrayLog />} />
-          <Route path="/orders" element={<Orders />} />
-          <Route path="/orders/:id/invoice" element={<Paper kind="invoice" />} />
-          <Route path="/orders/:id/delivery-note" element={<Paper kind="note" />} />
-          <Route path="/packing" element={<Packing />} />
-          <Route path="/sales" element={<Sales />} />
-          <Route path="/forecast" element={<Forecast />} />
-          <Route path="/seed-batches" element={<SeedBatches />} />
-          <Route path="/customers" element={<Customers />} />
-          <Route path="/products" element={<Legacy title="Products" sub="What you sell, and what goes in one unit."><Products /></Legacy>} />
-          <Route path="/costs" element={<Costs />} />
-          <Route path="/crops" element={<Crops />} />
-          <Route path="/growing" element={<Legacy title="Planting guide" sub="Your sowing notes per crop, and your logged yields."><Grow /></Legacy>} />
-          <Route path="/settings" element={<Settings />} />
-          <Route path="/farm-week" element={<FarmWeek />} />
-          <Route path="/farm-profile" element={<FarmProfile onSaved={reloadUser} />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-        </ErrorBoundary>
-      </main>
-    </div>
+    <Add.Provider value={add}>
+      <div className="shell">
+        <nav className="rail noprint" aria-label="Main">
+          <button type="button" className="add" onClick={() => add()}><Icon name="plus" />Add</button>
+          {PLACES.slice(0, 7).map(([to, label, icon]) => <NavLink key={to} to={to} className={on(to) ? 'on' : ''}><Icon name={icon} />{label}</NavLink>)}
+          <span className="gap" />
+          <NavLink to="/setup" className={on('/setup') ? 'on' : ''}><Icon name="setup" />Setup</NavLink>
+        </nav>
+        <main className="page">
+          <ErrorBoundary key={pathname}>
+            <Routes>
+              <Route path="/" element={<Today user={user} />} />
+              <Route path="/trays" element={<Trays />} />
+              <Route path="/trays/to-sow" element={<ToSow />} />
+              <Route path="/trays/history" element={<History />} />
+              <Route path="/trays/seed" element={<Seed />} />
+              <Route path="/orders" element={<Orders />} />
+              <Route path="/orders/pack" element={<Pack />} />
+              <Route path="/orders/standing" element={<Standing />} />
+              <Route path="/orders/all" element={<AllOrders />} />
+              <Route path="/orders/:id/invoice" element={<Paper kind="invoice" />} />
+              <Route path="/orders/:id/delivery-note" element={<Paper kind="note" />} />
+              <Route path="/customers" element={<Customers />} />
+              <Route path="/customers/prospects" element={<Prospects />} />
+              <Route path="/products" element={<Products />} />
+              <Route path="/crops" element={<Crops />} />
+              <Route path="/crops/trials" element={<Trials />} />
+              <Route path="/money" element={<Money />} />
+              <Route path="/money/owed" element={<Owed />} />
+              <Route path="/money/costs" element={<Costs />} />
+              <Route path="/setup" element={<Setup user={user} signOut={signOut} reloadUser={reloadUser} />} />
+              <Route path="/:old" element={<Old />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </ErrorBoundary>
+        </main>
+        <nav className="bar noprint" aria-label="Main">
+          {PLACES.slice(0, 2).map(([to, label, icon]) => <NavLink key={to} to={to} className={on(to) ? 'on' : ''}><Icon name={icon} />{label}</NavLink>)}
+          <button type="button" className="add" onClick={() => add()}><Icon name="plus" />Add</button>
+          <NavLink to="/orders" className={on('/orders') ? 'on' : ''}><Icon name="orders" />Orders</NavLink>
+          <button type="button" className={PLACES.slice(3).some(([to]) => on(to)) ? 'on' : ''} onClick={() => setMenu(true)}><Icon name="more" />More</button>
+        </nav>
+      </div>
+      {menu && (
+        <Sheet title="Go to" onClose={() => setMenu(false)}>
+          <div className="tiles places">{PLACES.slice(3).map(([to, label, icon]) => <button key={to} type="button" className="tile tile-hit" onClick={() => { setMenu(false); navigate(to) }}><Icon name={icon} size={34} /><b>{label}</b></button>)}</div>
+        </Sheet>
+      )}
+      {adding && <Adding key={adding.n} what={adding.what} props={adding.props} onClose={() => setAdding(null)} go={add} />}
+      <Messages />
+    </Add.Provider>
   )
+}
+
+/** Bookmarks from before the redesign still work. */
+function Old() {
+  const { old } = useParams()
+  return <Navigate to={OLD[`/${old}`] ?? '/'} replace />
 }
 
 export default function App() {

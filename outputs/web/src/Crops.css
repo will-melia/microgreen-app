@@ -1,7 +1,0 @@
-.crops-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; }
-.crops-filters input { flex: 1 1 200px; }
-.crop-pick { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; }
-.crop-pick li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 12px; border-bottom: 1px solid var(--line); }
-.crop-pick li:last-child { border-bottom: 0; }
-.crops tr.detail td { background: #8881; font-size: 0.85rem; }
-.crops .tag { display: inline-block; margin-right: 0.25rem; padding: 0 0.5rem; border-radius: 999px; background: #d9770633; border: 1px solid #d97706; }

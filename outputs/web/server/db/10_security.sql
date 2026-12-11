@@ -32,13 +32,13 @@ declare
     'cost_settings','cost_items','purchases','recipe_lines','equipment_assets','overheads',
     'seed_batches',
     'customers','customer_rota','rota_skips','prices','pack_weights','orders','order_lines','order_payments',
-    'experiments','experiment_trays','mix_components',
+    'experiments','experiment_trays','mix_components','day_moves','sow_changes',
     'products','product_crops','product_packaging','product_prices'];
   -- of those, the columns that point at crops: a row may only use a crop the user can see (shared catalogue or their own)
   crop_cols jsonb := '{
     "growing_crops":["crop_id"], "planting_guide":["crop_id"], "plantings":["crop_id"], "user_crop_stats":["crop_id"], "recipe_lines":["crop_id"],
     "seed_batches":["crop_id"], "customer_rota":["crop_id"], "prices":["crop_id"], "pack_weights":["crop_id"],
-    "order_lines":["crop_id"], "experiments":["crop_id"], "mix_components":["mix_crop_id","component_crop_id"], "product_crops":["crop_id"]}';
+    "order_lines":["crop_id"], "experiments":["crop_id"], "sow_changes":["crop_id"], "mix_components":["mix_crop_id","component_crop_id"], "product_crops":["crop_id"]}';
   c text;
   check_sql text;
 begin

@@ -60,7 +60,61 @@ test('trays older than the days to harvest are harvested automatically, without 
   assert.equal((await call(u, 'PATCH', `/api/harvests/${left.id}`, { yield_g: 100 })).status, 200)
   assert.equal((await harvests(u)).some((h) => h.automatic), false)
   assert.equal(Number((await call(u, 'GET', '/api/yield')).yield[0].avg_yield_g_per_tray), 300)
-  assert.equal((await call(u, 'PATCH', `/api/harvests/${left.id}`, { yield_g: '' })).status, 400)
+  // taking the weight off again = not weighed after all; it stays an ordinary harvest
+  assert.equal((await call(u, 'PATCH', `/api/harvests/${left.id}`, { yield_g: '' })).status, 200)
+  assert.equal((await harvests(u)).find((h) => h.id === left.id).automatic, false)
+  assert.equal(Number((await call(u, 'GET', '/api/yield')).yield[0].avg_yield_g_per_tray), 400)
+})
+
+test('a harvest weight can be for no trays, one, a few or all of them', async () => {
+  const u = await mkUser('weigh')
+  const p = (await call(u, 'POST', '/api/plantings', { crop_id: pea, sown_on: day(-9), trays: 30 })).id
+  const log = (x) => call(u, 'POST', '/api/harvests', { planting_id: p, ...x })
+  const row = async (id) => { const h = (await harvests(u)).find((x) => x.id === id); return [h.trays, h.weighed_trays, h.yield_g == null ? null : Number(h.yield_g), h.yield_g_per_tray == null ? null : Number(h.yield_g_per_tray)] }
+  const avg = async () => Number((await call(u, 'GET', '/api/yield')).yield[0]?.avg_yield_g_per_tray)
+  const none = await log({ trays: 5 })
+  assert.deepEqual(await row(none.id), [5, null, null, null]); assert.ok(Number.isNaN(await avg()))
+  const one = await log({ trays: 10, yield_g: 300, weighed_trays: 1 })
+  assert.deepEqual(await row(one.id), [10, 1, 300, 300]); assert.equal(await avg(), 300)                     // not 30
+  const few = await log({ trays: 5, yield_g: 600, weighed_trays: 3 })
+  assert.deepEqual(await row(few.id), [5, 3, 600, 200]); assert.equal(await avg(), 225)                      // 900 g from 4 trays
+  const all = await log({ trays: 4, yield_g: 1300 }), same = await log({ trays: 2, yield_g: 500, weighed_trays: 2 })
+  assert.deepEqual(await row(all.id), [4, 4, 1300, 325]); assert.deepEqual(await row(same.id), [2, 2, 500, 250])
+  assert.equal(await avg(), 270)                                                                             // 2700 g from 10 trays
+  for (const bad of [{ trays: 2, yield_g: 100, weighed_trays: 3 }, { trays: 2, weighed_trays: 1 }, { trays: 2, yield_g: 100, weighed_trays: 0 }, { trays: 2, yield_g: 100, weighed_trays: 1.5 }]) assert.equal((await log(bad)).status, 400, JSON.stringify(bad))
+
+  // corrections
+  const fix = (id, x) => call(u, 'PATCH', `/api/harvests/${id}`, x)
+  assert.equal((await fix(few.id, { yield_g: 660 })).status, 200); assert.deepEqual(await row(few.id), [5, 3, 660, 220])          // still 3 of 5
+  assert.equal((await fix(few.id, { trays: 2 })).status, 400)                                                // fewer trays than were weighed
+  assert.equal((await fix(few.id, { weighed_trays: null })).status, 200); assert.deepEqual(await row(few.id), [5, 5, 660, 132])   // it was all of them
+  assert.equal((await fix(none.id, { yield_g: 250, weighed_trays: 1 })).status, 200); assert.deepEqual(await row(none.id), [5, 1, 250, 250])
+  assert.equal((await fix(none.id, { yield_g: null })).status, 200); assert.deepEqual(await row(none.id), [5, null, null, null])
+})
+
+test('trays weighed one by one keep their own weights', async () => {
+  const u = await mkUser('each')
+  const p = (await call(u, 'POST', '/api/plantings', { crop_id: pea, sown_on: day(-9), trays: 5 })).id
+  const row = async (id) => { const h = (await harvests(u)).find((x) => x.id === id); return [h.weighed_trays, h.yield_g == null ? null : Number(h.yield_g), h.tray_weights] }
+  const r = await call(u, 'POST', '/api/harvests', { planting_id: p, trays: 3, tray_weights: [150, 170.5] })
+  assert.equal(r.status, 201); assert.deepEqual(await row(r.id), [2, 320.5, [150, 170.5]])
+  const fix = (b) => call(u, 'PATCH', `/api/harvests/${r.id}`, b)
+  assert.equal((await fix({ trays: 1 })).status, 400)                                                        // fewer trays than have weights
+  assert.equal((await fix({ tray_weights: [150, 170, 130] })).status, 200); assert.deepEqual(await row(r.id), [3, 450, [150, 170, 130]])
+  assert.equal((await fix({ yield_g: 500, tray_weights: null })).status, 200); assert.deepEqual(await row(r.id), [3, 500, null])   // together after all
+  for (const bad of [[], [1, null], [-1], [1, 2, 3], 5]) assert.equal((await call(u, 'POST', '/api/harvests', { planting_id: p, trays: 2, tray_weights: bad })).status, 400, JSON.stringify(bad))
+})
+
+test('a part weight over several sowings on one tile is for the trays that were weighed', async () => {
+  const u = await mkUser('weigh2')
+  const a = (await call(u, 'POST', '/api/plantings', { crop_id: pea, sown_on: day(-9), trays: 2, notes: 'a' })).id
+  const b = (await call(u, 'POST', '/api/plantings', { crop_id: pea, sown_on: day(-9), trays: 4, notes: 'b' })).id
+  const r = await call(u, 'POST', '/api/harvests', { planting_ids: [a, b], trays: 6, yield_g: 1000, weighed_trays: 3 })
+  assert.equal(r.status, 201); assert.equal(r.ids.length, 2)
+  const hs = (await harvests(u)).sort((x, y) => x.id - y.id)
+  assert.deepEqual(hs.map((h) => [h.trays, h.weighed_trays]), [[2, 2], [4, 1]])
+  assert.equal(hs.reduce((n, h) => n + Number(h.yield_g), 0), 1000)
+  assert.equal(Math.round(Number((await call(u, 'GET', '/api/yield')).yield[0].avg_yield_g_per_tray)), 333)
 })
 
 test('an automatic harvest can be undone, and follows a corrected growing time, date or tray count', async () => {

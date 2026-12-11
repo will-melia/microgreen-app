@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { api } from './auth.jsx'
+import { addDays, isoToday } from './lib.js'
 
 // One shared, in-memory cache for everything the pages show, so moving between pages never waits:
 //   - the app preloads every page's data right after sign-in (see preloadAll), in parallel;
@@ -51,7 +52,9 @@ export function useResource(key, fetcher) {
 export function invalidate(...prefixes) {
   const jobs = []
   for (const key of store.keys()) {
-    if (!prefixes.length || prefixes.some((p) => key.startsWith(p))) jobs.push(load(key))
+    if (prefixes.length && !prefixes.some((p) => key.startsWith(p))) continue
+    // a copy already on its way may have left before the change was saved, so ask again once it lands
+    jobs.push(inflight.has(key) ? inflight.get(key).then(() => load(key)) : load(key))
   }
   return Promise.all(jobs)
 }
@@ -64,7 +67,7 @@ export async function write(path, { method = 'POST', body } = {}, refresh = []) 
   const r = await api(path, { method, body })
   if (!r.ok) throw new Error(r.error || 'Request failed.')
   if (method === 'DELETE') for (const key of store.keys()) if (key === path || key.startsWith(`${path}/`)) store.delete(key)   // it is gone: never ask for it again
-  invalidate(...refresh)
+  if (refresh.length) invalidate(...refresh)
   return r
 }
 
@@ -75,35 +78,56 @@ export function clearData() {
   emit()
 }
 
-// What a page needs, so a link can warm it before the click and the shell can load everything up front.
-const iso = (d) => d.toISOString().slice(0, 10)
-const addDays = (d, n) => new Date(d.getTime() + n * 86400000)
 export const keys = {
+  me: '/api/onboarding',
   crops: '/api/crops',
   customers: '/api/customers',
-  prices: '/api/prices',
-  packWeights: '/api/pack-weights',
+  customerSummary: '/api/customers/summary',
+  products: '/api/products',
+  oneOffs: '/api/products?one_off=true',
+  productCosts: '/api/products/costs',
+  rota: '/api/rota',
+  orders: '/api/orders?lines=true',
+  receivables: '/api/receivables',
   plantings: '/api/plantings',
   harvests: '/api/harvests',
+  harvestPlan: '/api/harvest-plan',
+  dayMoves: '/api/day-moves',
   discards: '/api/discards',
   yield: '/api/yield',
   guide: '/api/guide',
+  seed: '/api/seed-batches',
   settings: '/api/settings',
-  products: '/api/products',
-  productCosts: '/api/products/costs',
-  customerSummary: '/api/customers/summary',
-  orders: '/api/orders?lines=true',
-  receivables: '/api/receivables',
   salesCustomers: '/api/sales/customers',
-  salesWeekly: () => '/api/sales/weekly?from=' + iso(addDays(new Date(), -(7 * 52))),
+  salesWeekly: () => `/api/sales/weekly?from=${addDays(isoToday(), -(7 * 52))}`,
+  profitWeeks: '/api/profit/weeks?weeks=13',
   perTray: '/api/costs/per-tray',
-  costItems: '/api/costs/items?kind=consumable&archived=false',
-  forecast: (days) => `/api/forecast?from=${iso(new Date())}&to=${iso(addDays(new Date(), days - 1))}`,
+  costItems: '/api/costs/items',
+  purchases: '/api/costs/purchases',
+  recipes: '/api/costs/recipes',
+  equipment: '/api/costs/equipment',
+  overheads: '/api/costs/overheads',
+  costSettings: '/api/costs/settings',
+  trials: '/api/experiments',
+  // six weeks of deliveries: far enough ahead that everything to sow this week is in it, however slow the crop
+  forecast: () => `/api/forecast?from=${isoToday()}&to=${addDays(isoToday(), 41)}`,
 }
 
-const preloadKeys = () => [keys.orders, keys.customers, keys.crops, keys.plantings, keys.harvests, keys.discards, keys.forecast(14), keys.forecast(28),
-  keys.salesCustomers, keys.salesWeekly(), keys.receivables, keys.prices, keys.packWeights, keys.yield, keys.perTray, keys.settings,
-  keys.products, keys.productCosts, keys.customerSummary, keys.guide, '/api/seed-batches', '/api/costs/items', keys.costItems, '/api/costs/settings']
+// What a change can move, so every number on every page stays right without anyone pressing refresh.
+const MONEY = ['/api/profit', '/api/sales', '/api/receivables', '/api/customers/summary']
+export const CHANGES = {
+  trays: ['/api/plantings', '/api/harvests', '/api/discards', '/api/yield', '/api/forecast', '/api/harvest-plan', '/api/seed-batches', '/api/costs/per-tray', '/api/products/costs', '/api/profit', '/api/experiments'],
+  orders: ['/api/orders', '/api/products?one_off', '/api/packing', '/api/forecast', '/api/harvest-plan', '/api/customers', ...MONEY],       // an order can make a prospect a customer
+  standing: ['/api/rota', '/api/customers', '/api/orders', '/api/packing', '/api/forecast', '/api/harvest-plan', '/api/settings', ...MONEY],
+  products: ['/api/products', '/api/orders', '/api/packing', '/api/forecast', '/api/harvest-plan', '/api/costs', ...MONEY],
+  costs: ['/api/costs', '/api/products/costs', '/api/seed-batches', '/api/plantings', '/api/orders', ...MONEY],
+  days: ['/api/day-moves', '/api/forecast', '/api/harvest-plan', '/api/plantings', '/api/harvests', '/api/settings', '/api/guide', '/api/rota', '/api/orders', '/api/packing', ...MONEY],
+  crops: ['/api/crops', '/api/guide', '/api/plantings', '/api/harvests', '/api/forecast', '/api/harvest-plan', '/api/costs', '/api/products', '/api/packing', '/api/orders', ...MONEY],
+}
+
+const preloadKeys = () => [keys.me, keys.crops, keys.settings, keys.orders, keys.forecast(), keys.harvestPlan, keys.dayMoves, keys.plantings, keys.guide, keys.receivables, keys.customers, keys.products, keys.oneOffs,
+  keys.rota, keys.seed, keys.yield, keys.harvests, keys.discards, keys.productCosts, keys.customerSummary, keys.salesCustomers, keys.salesWeekly(), keys.profitWeeks, keys.perTray,
+  keys.costItems, keys.purchases, keys.recipes, keys.equipment, keys.overheads, keys.costSettings]
 
 let preloaded = false
 /** Load every page's data in parallel, once per sign-in. Pages that open before it finishes just show what has arrived. */
@@ -122,7 +146,7 @@ export function bySowing(plantings) {
     const g = m.get(key)
     if (!g) { m.set(key, { ...p, key, ids: [p.id] }); continue }
     g.ids.push(p.id)
-    for (const k of ['trays', 'trays_remaining', 'trays_harvested', 'trays_discarded']) g[k] += p[k]
+    for (const k of ['trays', 'trays_remaining', 'trays_harvested', 'trays_discarded', 'trays_unweighed']) g[k] += p[k]
   }
   return [...m.values()]
 }

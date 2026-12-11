@@ -1,0 +1,205 @@
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { bin, harvest, sow, useShelf, useSowPlan } from './actions.jsx'
+import { forOrders } from './planned.js'
+import Icon from './art/icons.jsx'
+import { CropArt, TrayArt, shortName, useCropMap } from './art/art.jsx'
+import { CHANGES, keys, useResource, write } from './data.jsx'
+import { Btn, Chips, Empty, Err, Field, Head, More, Panel, Sheet, Stepper, Switch, Wait, When, ask, toast, tryTo, useSave } from './kit.jsx'
+import { NONE, dayName, daysBetween, fmt, fmtDay, fmtLong, fmtShort, grams, groupBy, isoToday, num, numOrNull, plural, sum, midDay } from './lib.js'
+import { Tabs, useAdd } from './nav.jsx'
+import MoveDay from './MoveDay.jsx'
+import { NO_WEIGHT, Weight, readWeight } from './Weight.jsx'
+import './Trays.css'
+
+// The shelves, in the order the trays are grown (sown + growing days). Each tile is the tray as it looks today: covered while it is in the dark, then
+// taller every day until it is ready. Under it, what the harvest plan takes from it and when.
+export default function Trays() {
+  const { res, rows } = useShelf()
+  const [open, setOpen] = useState(null)
+  const add = useAdd()
+  const today = isoToday()
+  const plan = useResource(keys.harvestPlan).data
+  const uncovered = useSowPlan().uncovered ?? NONE
+  const trays = (list) => sum(list, (r) => r.trays_remaining)
+  const already = trays(rows.filter((r) => r.due && r.due < today)), dueToday = trays(rows.filter((r) => r.due === today))
+  const ordered = sum(plan?.days.find((d) => d.date === today)?.items ?? NONE, forOrders)
+  const g = rows.find((r) => r.key === open)
+  const title = (d) => (!d ? 'No growing days set' : d < today ? `Ready since ${fmtDay(d)}` : d === today ? `Ready today, ${fmtDay(d)}` : `Ready ${fmtDay(d)}`)
+  return (
+    <>
+      <Head title="Trays" sub={rows.length ? `${plural(trays(rows), 'tray')} on the shelves: ${num(already)} past their ready date, ${num(dueToday)} due today. ${ordered ? `${num(ordered)} to cut today for orders.` : 'No orders to cut today.'}` : null}><Tabs of="/trays" /><Btn icon="sow" kind="primary" onClick={() => add('sow')}>Sow</Btn></Head>
+      <Wait res={res} />
+      {uncovered.length > 0 && <p className="say warn mb"><Icon name="alert" /><span><b>Orders nothing sown can cover:</b> {[...new Set(uncovered.map((u) => `${shortName(u.crop_name)} ${fmtDay(u.cut_on)}`))].slice(0, 4).join(', ')}{uncovered.length > 4 ? ` and ${uncovered.length - 4} more` : ''}.</span><Link to="/trays/to-sow">See why</Link></p>}
+      {res.data && !rows.length && <Empty art={<TrayArt grown={0} className="big" />} title="The shelves are empty" action={<Btn icon="sow" kind="primary" onClick={() => add('sow')}>Sow some trays</Btn>}>Trays appear here as soon as you sow them, and leave once they are harvested.</Empty>}
+      <div className="shelves">
+      {[...groupBy(rows, (r) => r.due ?? '')].map(([d, gs]) => (
+        <section className="shelf" key={d}><h2 className={d && d <= today ? 'tone-harvest' : ''}>{d && d <= today && <Icon name="harvest" />}{title(d)}<small>{d ? `${plural(trays(gs), 'tray')}${daysBetween(today, d) > 0 ? ` · in ${plural(daysBetween(today, d), 'day')}` : ''}` : <Link to="/crops">Set them under Crops</Link>}</small></h2>
+          <div className="shelf-grid">{gs.map((r) => <TrayTile key={r.key} g={r} onOpen={() => setOpen(r.key)} />)}</div></section>
+      ))}
+      </div>
+      {g && <TrayPanel g={g} onClose={() => setOpen(null)} />}
+    </>
+  )
+}
+
+/** "Wed 16: 1 for orders (early)", the first cuts the plan takes from a batch. */
+function planWords(g) {
+  if (!g.planned.length) return g.is_ready ? 'No cut planned' : null
+  const one = (c) => {
+    const when = c.day === isoToday() ? 'Today' : fmtDay(c.day)
+    const what = c.ordered === c.trays ? `${c.trays} for orders` : c.ordered ? `${c.trays} (${c.ordered} for orders)` : `${c.trays} on last cutting day`
+    return `${when}: ${what}${g.due && c.day < g.due ? ', early' : ''}`
+  }
+  return `${g.planned.slice(0, 2).map(one).join(' · ')}${g.planned.length > 2 ? ' · …' : ''}`
+}
+
+function TrayTile({ g, onOpen }) {
+  const crop = useCropMap()(g.crop_id)
+  const all = g.suggest === g.trays_remaining && !g.unsure           // only then does one tap harvest the lot; otherwise the panel asks how many
+  const early = g.due && g.due > isoToday()
+  const words = planWords(g)
+  return (
+    <div className={`card hit tray${g.is_ready ? ' ready' : ''}`}>
+      <button type="button" className="tray-hit" onClick={onOpen} aria-label={`${g.crop_name}, ${plural(g.trays_remaining, 'tray')}, sown ${fmtDay(g.sown)}${g.due ? `, ready ${fmtDay(g.due)}` : ''}`}>
+        <TrayArt crop={crop} grown={g.grown} covered={g.covered} />
+        <b>{shortName(g.crop_name)}</b>
+        <small>{g.covered ? `Dark until ${daysBetween(isoToday(), g.uncover) < 2 ? midDay(g.uncover) : fmt(g.uncover, { weekday: 'short' })}` : g.total ? `Day ${g.age} of ${g.total}` : `Day ${g.age}`}{g.due ? ` · ready ${fmtDay(g.due)}` : ''}</small>
+        {words && <small className="tray-plan">{words}</small>}
+        <span className="count">{g.trays_remaining}<i>{g.trays_remaining === 1 ? 'tray' : 'trays'}</i></span>
+      </button>
+      <span className="tray-bar" aria-hidden="true"><i style={{ width: `${g.grown * 100}%` }} /></span>
+      {g.is_ready && <Btn className="small full" kind={g.suggest ? 'soft' : ''} icon="harvest" onClick={() => (all && !early ? harvest(g) : onOpen())}>{g.suggest > 0 && !all && !g.unsure ? `Harvest ${g.suggest}${early ? ' early' : ''}` : early ? 'Harvest early' : 'Harvest'}</Btn>}
+    </div>
+  )
+}
+
+const REASONS = [['mould', 'Mould'], ['damping_off', 'Fell over'], ['pests', 'Pests'], ['dried_out', 'Dried out'], ['poor_germination', 'Did not sprout'], ['contamination', 'Contaminated'], ['overgrown', 'Overgrown'], ['unsold', 'Not sold'], ['other', 'Other']]
+export const reasonName = (r) => REASONS.find(([k]) => k === r)?.[1] ?? r
+
+/**
+ * Everything about one tile: harvest, throw away, or put right a mistake. Opened from a planned cut (`planned` = { day, trays, ordered }) it starts
+ * with the plan's number and day. A harvest can only be written down once it has happened, so a day still to come cannot be saved as it stands.
+ */
+export function TrayPanel({ g, planned, onClose }) {
+  const crop = useCropMap()(g.crop_id)
+  const today = isoToday()
+  const [mode, setMode] = useState('harvest')
+  const [n, setN] = useState(planned?.trays ?? (g.suggest || g.trays_remaining))
+  const [w, setW] = useState(NO_WEIGHT)
+  const [on, setOn] = useState(planned?.day ?? today)
+  const future = mode === 'harvest' && on > today
+  const [reason, setReason] = useState('mould')
+  const weight = readWeight(w, Number(n) || 1)
+  const go = async () => {
+    const ok = mode === 'harvest' ? await harvest(g, { trays: n, weight: weight.grams, weighed: weight.weighed ?? n, each: weight.each, on }) : await bin(g, { trays: n, reason })
+    if (ok) onClose()
+  }
+  return (
+    <Sheet tone={mode === 'harvest' ? 'harvest' : 'money'} title={shortName(g.crop_name)} sub={`Sown ${fmtDay(g.sown)} · day ${g.age}${g.total ? ` of ${g.total}` : ''}${g.due ? ` · normally ready ${fmtDay(g.due)}` : ''}`} art={<CropArt crop={crop} size={48} />} onClose={onClose}
+      foot={mode !== 'fix' && <Btn kind={mode === 'harvest' ? 'tone' : 'danger'} className="full" icon={mode === 'harvest' ? 'harvest' : 'trash'} disabled={!(n > 0) || future} onClick={go}>{future ? `Planned for ${fmtDay(on)}: record it then` : mode === 'harvest' ? `Harvest ${plural(Number(n) || 0, 'tray')}` : `Throw away ${plural(Number(n) || 0, 'tray')}`}</Btn>}>
+      <TrayArt crop={crop} grown={g.grown} covered={g.covered} className="big" />
+      <Chips label="What to do" value={mode} onChange={setMode} options={[['harvest', 'Harvest', 'harvest'], ['bin', 'Throw away', 'trash'], ['fix', 'Change', 'edit']]} />
+      {mode !== 'fix' && <div className="row"><Stepper value={n} min={1} max={g.trays_remaining} label="trays" suffix={`of ${g.trays_remaining}`} onChange={setN} /></div>}
+      {mode === 'harvest' && planned && <p className="muted">The plan: {plural(planned.trays, 'tray')} on {fmtLong(planned.day)}{planned.ordered ? `, ${planned.ordered} of them for orders` : ', none of them ordered (their last cutting day)'}.</p>}
+      {mode === 'harvest' && g.due && on < g.due && <p className="say"><Icon name="alert" />Early cut: these are normally ready {fmtLong(g.due)}.</p>}
+      {mode === 'harvest' && !planned && g.suggest > 0 && g.suggest < g.trays_remaining && <p className="muted">{plural(g.suggest, 'tray')} to cut today. The rest can stay for the next harvest day.</p>}
+      {/* a box for each tray being harvested */}
+      {mode === 'harvest' && !future && <Weight value={w} onChange={setW} trays={Number(n) || 1} />}
+      {mode === 'harvest' && (future
+        ? <p className="say"><Icon name="calendar" /><span>{fmtLong(on)} has not come yet.</span><button type="button" className="textlink" onClick={() => setOn(today)}>I cut them today</button></p>
+        : <When value={on} min={g.sown} onChange={setOn} label="Harvested on" />)}
+      {mode === 'bin' && <Chips label="Why" value={reason} onChange={setReason} options={REASONS.map(([k, t]) => [k, t, k])} />}
+      {mode === 'fix' && g.parts.map((p) => <SowingForm key={p.id} p={p} onDone={onClose} />)}
+    </Sheet>
+  )
+}
+
+/** Put right how something was logged: the day, how many, which bag, the seed. */
+export function SowingForm({ p, onDone }) {
+  const bags = (useResource(keys.seed).data?.batches ?? NONE).filter((b) => b.crop_id === p.crop_id)
+  const [f, setF] = useState({ sown_on: String(p.sown_on).slice(0, 10), trays: p.trays, seed_g_per_tray: p.seed_g_per_tray == null ? '' : Number(p.seed_g_per_tray), seed_batch_id: p.seed_batch_id ?? '', medium: p.medium ?? '', notes: p.notes ?? '', auto_harvest: p.auto_harvest })
+  const set = (k) => (e) => setF({ ...f, [k]: e?.target ? e.target.value : e })
+  const [run, busy, err] = useSave()
+  const save = () => run(async () => {
+    await write(`/api/plantings/${p.id}`, { method: 'PATCH', body: { ...f, trays: Number(f.trays), seed_g_per_tray: numOrNull(f.seed_g_per_tray), seed_batch_id: numOrNull(f.seed_batch_id) } }, CHANGES.trays)
+    toast('Saved'); onDone?.()
+  })
+  const remove = async () => {
+    if (!(await ask({ title: `Delete this sowing?`, text: `${plural(p.trays, 'tray')} of ${shortName(p.crop_name)} sown ${fmtLong(p.sown_on)}, and anything harvested from it.`, yes: 'Delete', danger: true }))) return
+    if (await tryTo(() => write(`/api/plantings/${p.id}`, { method: 'DELETE' }, CHANGES.trays), 'Deleted')) onDone?.()
+  }
+  return (
+    <form className="form" onSubmit={(e) => { e.preventDefault(); save() }}>
+      <div className="two">
+        <Field label="Sown on"><input type="date" value={f.sown_on} max={isoToday()} onChange={set('sown_on')} required /></Field>
+        <div className="field"><span>Trays</span><Stepper value={f.trays} min={1} max={10000} label="trays" onChange={set('trays')} /></div>
+      </div>
+      <div className="two">
+        <Field label="Seed per tray" suffix="g"><input type="number" inputMode="decimal" min="0" step="any" value={f.seed_g_per_tray} onChange={set('seed_g_per_tray')} /></Field>
+        <Field label="Seed bag"><select value={f.seed_batch_id} onChange={set('seed_batch_id')}><option value="">None</option>{bags.filter((b) => b.left_g == null || b.left_g > 0 || b.id === Number(f.seed_batch_id)).map((b) => <option key={b.id} value={b.id}>{b.batch_ref}{b.left_g != null ? ` (${grams(b.left_g)} left)` : ''}</option>)}</select></Field>
+      </div>
+      <More label="Medium, notes"><Field label="Grown on"><input type="text" value={f.medium} onChange={set('medium')} /></Field><Field label="Notes"><textarea value={f.notes} onChange={set('notes')} /></Field>
+        <Switch on={f.auto_harvest} onChange={set('auto_harvest')}>After each harvest day, write down what was planned by itself</Switch></More>
+      <Err msg={err} />
+      <div className="row"><Btn kind="primary" busy={busy} onClick={save} icon="check">Save</Btn><Btn kind="danger" icon="trash" onClick={remove}>Delete</Btn></div>
+    </form>
+  )
+}
+
+// ---- to sow --------------------------------------------------------------------------------------------------------
+/** What each gap needs, in plain words, and where to fix it. */
+const GAPS = {
+  product_crops: ['/products', (m) => m.product_name, 'has no greens in it yet, so its orders are not counted'],
+  mix_components: ['/crops', (m) => m.crop_name, 'is a mix with no recipe, so its orders are not counted'],
+  days_to_harvest: ['/crops', (m) => m.crop_name, 'has no growing days, so there is no day to sow it'],
+  yield: ['/crops', (m) => m.crop_name, 'has no weighed harvest or estimate, so the number of trays is unknown'],
+  pack_weights: ['/products', (m) => m.crop_name, 'was ordered by the punnet with no weight, so it is not counted'],
+}
+
+/** The next weeks of sowing, worked out from every order and standing order. */
+export function ToSow() {
+  const add = useAdd()
+  const { res, rows, tooLate, missing, uncovered } = useSowPlan()
+  const [move, setMove] = useState(null)                                     // the sowing day being moved
+  const bags = useResource(keys.seed).data?.batches ?? NONE
+  const today = isoToday()
+  const days = [...groupBy(rows, (r) => r.day)]
+  const soon = days.filter(([d]) => daysBetween(today, d) < 14), later = days.slice(soon.length)
+  // seed needed over the whole plan against what is in the bags
+  const short = [...groupBy(rows.filter((r) => r.seed_g), (r) => r.crop_id).values()].map((g) => {
+    const mine = bags.filter((b) => b.crop_id === g[0].crop_id && b.status !== 'IGNORED')
+    const left = sum(mine, (b) => (b.status === 'WAITING TO START' ? b.bought_g : b.left_g) ?? 0)
+    let run = left
+    const out = g.find((r) => { run -= r.seed_g; return run < 0 })
+    return mine.length && out ? { ...g[0], left, need: sum(g, (r) => r.seed_g), out: out.day } : null
+  }).filter(Boolean).sort((a, b) => a.out.localeCompare(b.out))
+  const guessed = [...new Set(rows.filter((r) => r.estimated).map((r) => shortName(r.crop_name)))].sort()
+  const gaps = Object.entries(missing ?? {}).flatMap(([k, list]) => (Array.isArray(list) ? list.map((m) => ({ k, m })) : []))
+  return (
+    <>
+      <Head title="To sow" sub={<span className="hide-s">From your orders and standing orders, six weeks ahead.</span>}><Tabs of="/trays" /></Head>
+      <Wait res={res} />
+      {guessed.length > 0 && <p className="say mb"><Icon name="note" /><span>Trays worked out from your estimated yields: {guessed.join(', ')}. Weigh a harvest and the real figure takes over.</span><Link to="/crops">Change</Link></p>}
+      {short.length > 0 && <div className="short mb"><b><Icon name="bag" />Seed running out</b>{short.map((s) => <button key={s.crop_id} type="button" title={`${grams(s.left)} left, ${grams(s.need)} needed`} onClick={() => add('buy', { kind: 'seed', crop_id: s.crop_id })}><CropArt id={s.crop_id} size={26} />{shortName(s.crop_name)}<small>{midDay(s.out)}</small></button>)}</div>}
+      {res.data && !rows.length && <Empty art={<Icon name="sow" size={56} />} title="Nothing to sow">When an order or standing order needs trays, the sowing day shows up here by itself.</Empty>}
+      {move && <MoveDay kind="sow" day={move} onClose={() => setMove(null)} />}
+      {uncovered?.length > 0 && <More open label={`Orders nothing sown can cover (${uncovered.length})`}><ul className="rows tight">{uncovered.map((u) => (
+        <li key={`${u.crop_id}${u.cut_on}`}><CropArt id={u.crop_id} size={34} />
+          <span className="grow"><b>{shortName(u.crop_name)}</b>: {plural(u.trays_short, 'tray')} short for {u.deliveries.map(fmtDay).join(', ')}
+            <small>{[u.earlier ? `Sown ${fmtShort(u.earlier.sown_on)}: last cutting day ${fmtDay(u.earlier.last_cut_on)}.` : 'No earlier batch is free.',
+              u.next ? `Next batch (sown ${fmtShort(u.next.sown_on)}) is ready ${fmtDay(u.next.ready_on)}.` : 'No later batch is sown.'].join(' ')}</small></span>
+          <small>cut {fmtDay(u.cut_on)}</small></li>))}</ul></More>}
+      {[soon, later].map((set, i) => { const cards = set.length > 0 && <div key={i} className="sow-days">
+        {set.map(([d, list]) => (
+          <Panel key={d} tone="sow" icon="sow" title={dayName(d)} className={d === today ? 'now' : ''}
+            aside={<span className="row" style={{ gap: 6 }}>{d === today ? <Btn className="small" kind="tone" icon="check" onClick={() => sow(list)}>All sown</Btn> : <span className="muted mono">{plural(sum(list, (r) => r.trays), 'tray')}</span>}<button type="button" className="icon-btn" onClick={() => setMove(d)}><Icon name="calendar" label={`Change the day: ${fmtDay(d)}`} /></button></span>}>
+            <ul className="sow-list">{list.map((r) => <li key={r.crop_id} title={`For ${[...new Set(r.deliveries.map((x) => fmtDay(x.date)))].join(', ')}`}><CropArt id={r.crop_id} size={40} /><b>{shortName(r.crop_name)}</b><span className="mono">{r.trays}</span></li>)}</ul>
+          </Panel>
+        ))}
+      </div>; return i && cards ? <More key="later" open={!soon.length || innerWidth > 760} label={`Later (${plural(set.length, 'sowing day')})`}>{cards}</More> : cards })}
+      {!uncovered && tooLate.length > 0 && <More label={`Too late to sow for (${tooLate.length})`}><ul className="rows tight">{tooLate.map((i) => <li key={`${i.crop_id}${i.sow_by}`}><CropArt id={i.crop_id} size={34} /><span className="grow"><b>{shortName(i.crop_name)}</b><small>{plural(i.trays_to_sow, 'tray')} short for {[...new Set(i.deliveries.map((x) => fmtDay(x.date)))].join(', ')}</small></span><small>needed sowing {fmtDay(i.sow_by)}</small></li>)}</ul></More>}
+      {gaps.length > 0 && <More open label={`Left out of the plan (${gaps.length})`}><ul className="rows tight">{gaps.map(({ k, m }, i) => <li key={i}><Icon name="alert" /><span className="grow"><b>{shortName(GAPS[k][1](m))}</b> {GAPS[k][2]}</span><Link className="btn small" to={GAPS[k][0]}>Fix</Link></li>)}</ul></More>}
+    </>
+  )
+}

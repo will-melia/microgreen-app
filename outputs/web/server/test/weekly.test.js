@@ -45,3 +45,19 @@ test('weekly sales: Monday weeks, by customer and by crop, returns and delivery 
   assert.equal((await call(u, 'GET', '/api/sales/weekly?from=nonsense')).status, 400)
   assert.deepEqual((await call(other, 'GET', '/api/sales/weekly?from=2026-11-01&to=2026-11-30')).weeks, [])              // someone else sees none of it
 })
+
+test('weekly sales stop at `to`, and a receipt line is money but not a thing sold', async () => {
+  const solo = await mkUser('weekly-receipt')
+  const who = (await call(solo, 'POST', '/api/customers', { name: 'Imported' })).id
+  const add = (delivery_date, lines) => call(solo, 'POST', '/api/orders', { customer_id: who, delivery_date, lines })
+  await add('2026-11-02', [{ crop_id: radish, qty_ordered: 1, unit: 'receipt', unit_price: 12 }])
+  await add('2026-11-03', [{ crop_id: pea, qty_ordered: 3, unit_price: 4 }])
+  await add('2026-11-06', [{ crop_id: pea, qty_ordered: 5, unit_price: 4 }])          // later that week than `to`
+  const r = await call(solo, 'GET', '/api/sales/weekly?from=2026-11-04&to=2026-11-04')
+  assert.equal(r.status, 200, JSON.stringify(r))
+  const [w] = r.weeks
+  assert.equal(w.orders, 2); close(w.revenue, 24); close(w.unitemised_revenue, 12); assert.equal(w.items_sold, 3)
+  assert.deepEqual(w.crops.map((c) => c.crop_name), ['Wk Pea'])
+  const pack = await call(solo, 'GET', '/api/packing?from=2026-11-02&to=2026-11-02')
+  assert.deepEqual(pack.days[0].orders[0].lines, [])
+})

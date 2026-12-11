@@ -1,5 +1,6 @@
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
+// helpers first: it points the app at the test database before anything else loads db.js
 import { call, mkUser, pool, setup, teardown } from './helpers.js'
 import { activatePaid, creditTokens, setFree, spendTokens, tokenBalance } from '../billing.js'
 import { signAccessToken } from '../auth/tokens.js'

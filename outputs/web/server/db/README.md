@@ -9,15 +9,21 @@ Apply with `npm run db:migrate` (files run in name order, all idempotent, one ad
 | `01_auth.sql` | users, oauth_identities, refresh_tokens, invites, password_resets, registrations, audit_log (account data: **no access for the app role**) |
 | `02_profile.sql` | farm_profile (1 per user), farm_staff (names only), user_settings |
 | `03_crops.sql` | crops (catalogue + own), mix_components, `crop_visible()` |
-| `04_grow.sql` | growing_crops (what the dropdowns offer), planting_guide → plantings → harvests / discards → user_crop_stats. `harvests.yield_g` null = not weighed yet; `harvests.automatic` = the app harvested it by age, nobody pressed it |
+| `04_grow.sql` | growing_crops (what the dropdowns offer), planting_guide → plantings → harvests / discards → user_crop_stats. `harvests.yield_g` null = not weighed yet; `harvests.weighed_trays` (14_part_weights.sql) = how many of the trays the weight is for, null = all of them; `harvests.automatic` = the app wrote it down after a cutting day (server/harvestplan.js), nobody pressed it |
 | `05_costs.sql` | cost_settings, cost_items → purchases / recipe_lines (dated, no overlapping lines per ingredient) / equipment_assets / overheads; views item_unit_costs, recipe_line_costs, crop_consumable_cost_per_tray, tray_depreciation_per_use, daily_overhead_costs; `item_unit_cost_asof()` |
 | `06_seed.sql` | seed_batches (optional link to a purchase); adds plantings.seed_batch_id |
 | `07_sales.sql` | customers, prices, pack_weights, customer_rota, orders → order_lines / order_payments; views order_totals, customer_sales, weekly_sales (week × customer), weekly_sales_by_crop (week × crop); `price_for()`, `rota_due()`. `orders.rota_date` is the standing-order day an order was made for, so moving its delivery date never creates it twice. `rota_skips` = single standing deliveries the user deleted (`rota_due()` leaves them out). `customers.active` = false pauses a customer: a trigger cancels their coming standing orders and `orders.paused_status` brings them back |
 | `08_experiments.sql` | experiments → experiment_trays |
 | `09_billing.sql` | subscriptions (free/paid), token_ledger (append-only), `token_balance()`. Account data: no access for the app role |
-| `09_products.sql` | products → product_crops (grams of each crop per unit) / product_packaging (packaging cost items per unit, only `packaging`/`label` consumables) |
+| `09_products.sql` | products → product_crops (grams of each crop per unit) / product_packaging (packaging cost items per unit, only `packaging`/`label` consumables). `products.one_off` marks one made on an order for that order only; it is deleted with its order line |
 | `11_cost_snapshots.sql` | `plantings.tray_cost` / `order_lines.unit_cost` (+ `cost_snapshot`, `cost_logged_at`, `line_cost`): the cost AT THE TIME it was logged; a trigger locks a logged number (no new tables) |
 | `12_rule_names.sql` | fixed names for the either/or rules on recipes, equipment and overheads, so `auth/middleware.js` can explain them in plain words |
+| `14_part_weights.sql` | `harvests.weighed_trays`, so a weight can be for some of the trays (no new tables) |
+| `15_yield_estimates.sql` | `planting_guide.est_yield_g_per_tray`: what you expect a tray to give, used for the sowing plan (forecast) and the harvest plan until one is weighed |
+| `16_sow_day.sql` | `planting_guide.sow_day`: the weekday each crop is sown, used by the sowing plan before the farm's planting days |
+| `17_customer_stage.sql` | `customers.stage` (to contact ... sampled, customer, used to buy, lost, do not contact) and the triggers that keep `active` in step with it: only a customer is active or paused, and new business makes someone a customer. `stage_set_at` null = not decided yet, for `scripts/import_customer_stages.js` (no new tables) |
+| `18_tray_weights.sql` | `harvests.tray_weights`: each tray's own weight when weighed one by one; `yield_g` is their total (no new tables) |
+| `19_delivery_facts.sql` | `products.only_for` and `products.shelved`, `discards.check_note` and `checked_on` (no new tables). The order columns it goes with (`booked_on`, `date_verified`, `is_estimate`, `import_ref`) are in `07_sales.sql`, beside the views that read them |
 | `10_security.sql` | role `microgreen_app`, grants, row-level security policies |
 
 ## How links stay inside one user

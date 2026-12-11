@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { scoped } from './auth/middleware.js'
-import { body, bool, f, int, oneOf } from './input.js'
+import { body, bool, date, f, int, oneOf } from './input.js'
 import { crud } from './crud.js'
 
 // Costs: items -> purchases -> recipes -> equipment -> overheads -> totals. Everything is per user (req.db).
@@ -15,8 +15,8 @@ const METHODS = ['latest', 'average_recent']
 // ---- settings ------------------------------------------------------------------------------
 async function loadCostSettings(db, userId) {
   const { rows: [s] } = await db.query(
-    'select default_unit_cost_method, average_recent_n, include_labour from cost_settings where user_id = $1', [userId])
-  return s ?? { default_unit_cost_method: 'latest', average_recent_n: 3, include_labour: false }
+    'select default_unit_cost_method, average_recent_n, include_labour, counted_from::text as counted_from from cost_settings where user_id = $1', [userId])
+  return s ?? { default_unit_cost_method: 'latest', average_recent_n: 3, include_labour: false, counted_from: null }
 }
 router.get('/costs/settings', async (req, res) => res.json({ ok: true, settings: await loadCostSettings(req.db, req.auth.userId) }))
 router.put('/costs/settings', async (req, res) => {
@@ -26,12 +26,13 @@ router.put('/costs/settings', async (req, res) => {
     default_unit_cost_method: 'default_unit_cost_method' in b ? oneOf(b.default_unit_cost_method, METHODS, 'Unit cost method') : cur.default_unit_cost_method,
     average_recent_n: 'average_recent_n' in b ? int(b.average_recent_n, 'Purchases to average', { min: 1, max: 50 }) : cur.average_recent_n,
     include_labour: 'include_labour' in b ? bool(b.include_labour, 'Include labour') : cur.include_labour,
+    counted_from: 'counted_from' in b ? (b.counted_from ? date(b.counted_from, 'Count costs from') : null) : cur.counted_from,
   }
   await req.db.query(
-    `insert into cost_settings (user_id, default_unit_cost_method, average_recent_n, include_labour) values ($1,$2,$3,$4)
+    `insert into cost_settings (user_id, default_unit_cost_method, average_recent_n, include_labour, counted_from) values ($1,$2,$3,$4,$5)
      on conflict (user_id) do update set default_unit_cost_method=excluded.default_unit_cost_method,
-       average_recent_n=excluded.average_recent_n, include_labour=excluded.include_labour`,
-    [req.auth.userId, next.default_unit_cost_method, next.average_recent_n, next.include_labour])
+       average_recent_n=excluded.average_recent_n, include_labour=excluded.include_labour, counted_from=excluded.counted_from`,
+    [req.auth.userId, next.default_unit_cost_method, next.average_recent_n, next.include_labour, next.counted_from])
   res.json({ ok: true, settings: next })
 })
 
@@ -123,13 +124,6 @@ crud(router, '/costs/overheads', {
 })
 
 // ---- 6. totals -----------------------------------------------------------------------------
-// What each overhead / straight-line asset costs per day today (labour only if the user opted in).
-router.get('/costs/daily-overheads', async (req, res) => {
-  const { rows } = await req.db.query(
-    `select item_id, name, category, source, per_day::float8 as per_day from daily_overhead_costs where user_id = $1 order by per_day desc`,
-    [req.auth.userId])
-  res.json({ ok: true, items: rows, per_day: rows.reduce((a, r) => a + r.per_day, 0) })
-})
 
 /**
  * Cost of one tray of each crop = consumables (recipe) + tray depreciation + a share of overheads.

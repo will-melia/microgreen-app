@@ -8,6 +8,7 @@ process.env.DATABASE_URL = process.env.TEST_DATABASE_URL || 'postgresql://willme
 assert.match(process.env.DATABASE_URL, /_test$/, 'refusing to run tests against a non-test database')
 
 export const { pool, asUser } = await import('../db.js')
+assert.match(pool.options.connectionString ?? '', /_test$/, 'db.js was loaded before helpers.js: import helpers first, or the tests would use the real database')
 const { migrate } = await import('../db/migrate.js')
 const { createApp } = await import('../app.js')
 const { signAccessToken } = await import('../auth/tokens.js')

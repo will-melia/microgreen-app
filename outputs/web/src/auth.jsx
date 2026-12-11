@@ -13,8 +13,10 @@ async function post(path, body) {
   return { status: r.status, data: await r.json().catch(() => ({ ok: false, error: 'Unexpected response.' })) }
 }
 
+/** The session's new token, null when signed out, or undefined when the server could not be reached (which says nothing about being signed in). */
 function refreshOnce() {
-  refreshing ??= post('/refresh').then(({ data }) => {
+  refreshing ??= post('/refresh').catch(() => ({ status: 0 })).then(({ status, data }) => {
+    if (status === 0 || status === 429 || status >= 500) return undefined
     accessToken = data.ok ? data.accessToken : null
     return data.ok ? data : null
   }).finally(() => { refreshing = null })
@@ -45,19 +47,22 @@ function readHash() {
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(undefined)         // undefined = still checking, null = signed out
   const [link] = useState(readHash)
+  const [offline, setOffline] = useState(false)
   const timer = useRef()
 
   const adopt = useCallback(function adopt(data) {
+    clearTimeout(timer.current)
+    setOffline(data === undefined)
+    if (data === undefined) { timer.current = setTimeout(() => refreshOnce().then(adopt), 4000); return }      // keep trying; whoever was signed in stays signed in
     accessToken = data?.accessToken ?? null
     setUser(data?.user ?? null)
-    clearTimeout(timer.current)
     if (data?.ok) timer.current = setTimeout(() => refreshOnce().then(adopt), Math.max(30, data.expiresIn - 60) * 1000)
   }, [])
 
   useEffect(() => { refreshOnce().then(adopt) }, [adopt])
 
   const value = {
-    user, link,
+    user, link, offline,
     async signIn(email, password) { const { data } = await post('/login', { email, password }); if (data.ok) adopt(data); return data },
     async acceptInvite(token, f) { const { data } = await post('/invites/accept', { token, ...f }); if (data.ok) adopt(data); return data },
     async reloadUser() { const d = await api('/api/auth/me'); if (d.ok) setUser(d.user) },

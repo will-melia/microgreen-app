@@ -66,7 +66,7 @@ try {
 
   const product = async (name, description, cropLines, packaging) => {
     const { rows: [p] } = await q(
-      'insert into products (user_id, name, description) values ($1,$2,$3) on conflict (user_id, name) do update set description = excluded.description returning id, (xmax = 0) as created', [uid, name, description])
+      'insert into products (user_id, name, description) values ($1,$2,$3) on conflict (user_id, name) where not one_off do update set description = excluded.description returning id, (xmax = 0) as created', [uid, name, description])
     await q('delete from product_crops where user_id=$1 and product_id=$2', [uid, p.id])
     await q('delete from product_packaging where user_id=$1 and product_id=$2', [uid, p.id])
     for (const [cid, g] of cropLines) await q('insert into product_crops (user_id, product_id, crop_id, grams) values ($1,$2,$3,$4)', [uid, p.id, cid, g])
