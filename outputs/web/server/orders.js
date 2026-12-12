@@ -256,11 +256,19 @@ router.put('/orders/:id', async (req, res) => {
     const onDate = set.delivery_date ?? o.delivery_date
     // as in PATCH: a new day to come is a fresh start, marked delivered by itself once it has passed
     if (onDate !== o.delivery_date && onDate >= todayIso()) await c.query('update orders set auto_deliver = true where id = $1 and user_id = $2', [oid, uid])
-    const { rows: had } = await c.query('select id, qty_ordered, qty_delivered, qty_returned, unit_price::float8 as unit_price from order_lines where order_id = $1 and user_id = $2', [oid, uid])
+    const checkedRemovals = b.expected_removed_lines !== undefined
+    const { rows: had } = await c.query(
+      `select id, qty_ordered, qty_delivered, qty_returned, unit_price::float8 as unit_price
+         from order_lines where order_id = $1 and user_id = $2${checkedRemovals ? ' order by id for update' : ''}`,
+      [oid, uid])
     const byId = new Map(had.map((l) => [l.id, l]))
     const keep = new Set(b.lines.filter((l) => l?.id != null && l.id !== '').map((l) => idOf(l.id, 'line')))
     for (const id of keep) if (!byId.has(id)) throw new HttpError(404, `Line ${id} is not on this order.`)
-    const gone = had.filter((l) => !keep.has(l.id)).map((l) => l.id)
+    const removed = had.filter((l) => !keep.has(l.id))
+    if (checkedRemovals && JSON.stringify(removed.map((l) => [l.id, l.qty_ordered])) !== JSON.stringify(b.expected_removed_lines)) {
+      throw new HttpError(409, 'The lines this would remove have changed. Check the order again before replacing it.')
+    }
+    const gone = removed.map((l) => l.id)
     if (gone.length) await c.query('delete from order_lines where user_id = $1 and id = any($2::bigint[])', [uid, gone])     // first, so a product can be removed and re-added
     // more on an order whose greens were kept: ask for the whole of it to be cut again rather than send it short
     if (b.lines.some((l) => l?.id == null || l.id === '' || Number(l.qty_ordered) > byId.get(Number(l.id))?.qty_ordered)) await c.query('update orders set cut_crops = null where id = $1 and user_id = $2', [oid, uid])

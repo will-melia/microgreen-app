@@ -10,6 +10,7 @@ import ErrorBoundary from './ErrorBoundary.jsx'
 import Gate from './Gate.jsx'
 import History from './History.jsx'
 import Home from './Home.jsx'
+import Memory from './Memory.jsx'
 import Money, { Owed } from './Money.jsx'
 import Orders, { AllOrders } from './Orders.jsx'
 import Pack from './Pack.jsx'
@@ -30,7 +31,7 @@ import { setCurrency } from './lib.js'
 // Nine places, one for each thing you think about. Everything is bundled and its data preloaded after sign-in, so moving between them is instant.
 const PLACES = [
   ['/', 'Home', 'house'], ['/today', 'Today', 'today'], ['/trays', 'Trays', 'trays'], ['/orders', 'Orders', 'orders'], ['/customers', 'Customers', 'customers'],
-  ['/products', 'Products', 'products'], ['/crops', 'Crops', 'crops'], ['/money', 'Money', 'money'], ['/setup', 'Setup', 'setup'],
+  ['/products', 'Products', 'products'], ['/crops', 'Crops', 'crops'], ['/money', 'Money', 'money'], ['/setup', 'Setup', 'setup'], ['/memory', 'Memory', 'note'],
 ]
 const MORE = PLACES.filter(([to]) => !['/', '/today', '/orders'].includes(to))        // what the phone's bottom bar has no room for
 const OLD = { '/tray-log': '/trays', '/packing': '/orders/pack', '/sales': '/money', '/forecast': '/trays/to-sow', '/seed-batches': '/trays/seed', '/costs': '/money/costs', '/growing': '/crops', '/trials': '/crops/trials', '/settings': '/setup', '/farm-week': '/setup', '/farm-profile': '/setup' }
@@ -57,6 +58,7 @@ function Shell({ user, signOut, reloadUser }) {
           <button type="button" className="add" onClick={() => add()}><Icon name="plus" />Add</button>
           {PLACES.slice(0, 8).map(([to, label, icon]) => <NavLink key={to} to={to} className={on(to) ? 'on' : ''}><Icon name={icon} />{label}</NavLink>)}
           <span className="gap" />
+          <NavLink to="/memory" className={on('/memory') ? 'on' : ''}><Icon name="note" />Memory</NavLink>
           <NavLink to="/setup" className={on('/setup') ? 'on' : ''}><Icon name="setup" />Setup</NavLink>
         </nav>
         <main className="page">
@@ -83,6 +85,7 @@ function Shell({ user, signOut, reloadUser }) {
               <Route path="/money/owed" element={<Owed />} />
               <Route path="/money/costs" element={<Costs />} />
               <Route path="/setup" element={<Setup user={user} signOut={signOut} reloadUser={reloadUser} />} />
+              <Route path="/memory" element={<Memory />} />
               <Route path="/:old" element={<Old />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>

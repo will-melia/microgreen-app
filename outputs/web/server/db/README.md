@@ -26,6 +26,8 @@ Apply with `npm run db:migrate` (files run in name order, all idempotent, one ad
 | `18_tray_weights.sql` | `harvests.tray_weights`: each tray's own weight when weighed one by one; `yield_g` is their total (no new tables) |
 | `19_delivery_facts.sql` | `products.only_for` and `products.shelved`, `discards.check_note` and `checked_on` (no new tables). The order columns it goes with (`booked_on`, `date_verified`, `is_estimate`, `import_ref`) are in `07_sales.sql`, beside the views that read them |
 | `10_security.sql` | role `microgreen_app`, grants, row-level security policies |
+| `23_agent_memory.sql` | `agent_folders`, `agent_files` (pages: markdown, status, `prompt_slot` = always in the prompt, full-text `tsv` + title trigram index), `agent_file_versions` (old state of every change), `agent_reminders`, `agent_memory_changes` (the undo ledger). Sorts after `10_security.sql`, so it applies its own row-level-security policy; 10 also lists the tables and skips any that do not exist yet. Needs `pg_trgm` (the store falls back to ilike without it) |
+| `24_agent_actions.sql` | Chat-scoped assistant write history, confirmation proposals and call claims. Applies its own row-level-security policy. |
 
 ## How links stay inside one user
 Child rows reference parents by `(id, user_id)` (e.g. `harvests → plantings`, `orders → customers`), so a row can never point at another

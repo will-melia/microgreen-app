@@ -1,8 +1,89 @@
 /* The customers and prospects pages, and a person's panel. */
-/* the name and place stay together at the top of a card, what is happening sits along the bottom */
-.card.cust { align-content: stretch; grid-template-rows: auto auto 1fr; } .card.cust .cust-tags { align-self: end; }
+.customer-overview { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
+.customer-metric {
+  display: flex; align-items: center; gap: 13px; min-width: 0; min-height: 91px; padding: 14px 16px;
+  border: 1px solid var(--line); border-radius: var(--r); background: var(--card); box-shadow: var(--lift);
+}
+.customer-metric:hover:not(:disabled), .customer-metric[aria-pressed="true"] { border-color: var(--c); background: var(--t); }
+.customer-overdue { --c: var(--bad); --t: var(--bad-t); }
+.customer-metric-icon { display: grid; place-items: center; width: 43px; height: 43px; flex: none; border-radius: 12px; background: var(--t); color: var(--c); }
+.customer-metric[aria-pressed="true"] .customer-metric-icon { color: white; background: var(--c); }
+.customer-metric-copy { display: grid; gap: 3px; font-size: 13px; font-weight: 700; line-height: 1.2; }
+.customer-metric-copy strong { font: 500 27px/1.05 var(--mono); letter-spacing: -.05em; }
+.customer-metric-arrow { width: 17px; height: 17px; margin-left: auto; color: var(--c); }
+
+.customer-directory {
+  --customer-columns: minmax(0, 1.7fr) minmax(160px, 1fr) minmax(125px, .8fr) minmax(116px, .62fr) 16px;
+  border: 1px solid var(--line); border-radius: var(--r); background: var(--card); box-shadow: var(--lift);
+}
+.customer-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 18px 0; }
+.customer-tools .searchbox { max-width: 420px; margin-right: auto; }
+.customer-sort select { width: auto; font-size: 13px; }
+.customer-count { padding: 9px 18px 12px; color: var(--soft); font-size: 12.5px; }
+.customer-columns, .customer-row { display: grid; grid-template-columns: var(--customer-columns); align-items: center; gap: 12px; padding-inline: 18px; }
+.customer-columns { padding-block: 8px; border-block: 1px solid var(--line); background: #f5f4ee; color: var(--soft); font-size: 12px; font-weight: 750; }
+.customer-columns > :nth-child(4) { text-align: right; }
+.customer-list > li + li { border-top: 1px solid var(--line); }
+.customer-list > li:last-child .customer-row { border-radius: 0 0 var(--r) var(--r); }
+.customer-row { width: 100%; min-height: 66px; padding-block: 9px; font-size: 13px; }
+.customer-row:hover { background: #f8f9f4; }
+.customer-row:focus-visible { outline-offset: -3px; }
+.customer-identity { display: flex; gap: 11px; align-items: center; min-width: 0; }
+.customer-identity > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.customer-identity strong { display: block; font-size: 14px; font-weight: 800; }
+.customer-identity small { display: block; color: var(--soft); }
+.customer-initials {
+  display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 11px;
+  background: var(--acid-2); color: var(--deep); text-transform: uppercase; font-size: 12px; font-weight: 800;
+}
+.customer-initials[data-type="cafe"], .customer-initials[data-type="market"] { background: var(--harvest-t); color: var(--harvest); }
+.customer-initials[data-type="farm_shop"], .customer-initials[data-type="online"] { background: var(--deliver-t); color: var(--deliver); }
+.customer-initials[data-type="private"] { background: var(--money-t); color: var(--money); }
+.customer-status, .customer-order, .customer-balance { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.customer-status .tag, .customer-balance .tag { font-size: 11.5px; padding-inline: 7px; }
+.customer-order > .i { width: 17px; height: 17px; color: var(--deliver); }
+.customer-balance { justify-content: flex-end; }
+.customer-balance strong { font: 500 13px var(--mono); }
+.customer-arrow { width: 16px; height: 16px; color: var(--soft); }
+.customer-directory > .empty { border-top: 1px solid var(--line); }
+
+@media (max-width: 1040px) {
+  .customer-directory { --customer-columns: minmax(0, 1.4fr) minmax(88px, .75fr) minmax(100px, .75fr) minmax(100px, .6fr) 16px; }
+}
+@media (max-width: 680px) {
+  .customer-overview { gap: 7px; margin-bottom: 12px; }
+  .customer-metric { display: grid; gap: 7px; padding: 10px; min-height: 108px; align-content: start; }
+  .customer-metric-icon { width: 29px; height: 29px; border-radius: 8px; }
+  .customer-metric-icon .i { width: 17px; height: 17px; }
+  .customer-metric-copy { font-size: 11.5px; }
+  .customer-metric-copy strong { font-size: 20px; }
+  .customer-metric-arrow, .customer-columns { display: none; }
+  .customer-tools { gap: 8px; padding: 10px 11px 0; }
+  .customer-tools .searchbox { flex-basis: 100%; max-width: none; margin-right: 0; }
+  .customer-tools .seg button { padding: 0 7px; font-size: 12px; }
+  .customer-sort { flex: 1 1 104px; min-width: 104px; max-width: 128px; margin-left: auto; }
+  .customer-sort select { width: 100%; min-height: 42px; padding-inline: 8px 22px; background-position: right 5px center; background-size: 15px; font-size: 12px; }
+  .customer-count { padding: 8px 11px; }
+  .customer-list { border-top: 1px solid var(--line); }
+  .customer-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, max-content) 16px;
+    grid-template-areas: "identity identity arrow" "status status status" "order balance balance";
+    gap: 6px 10px; padding: 10px 11px 10px 12px;
+  }
+  .customer-identity { grid-area: identity; gap: 8px; }
+  .customer-initials { width: 33px; height: 33px; border-radius: 9px; }
+  .customer-arrow { grid-area: arrow; }
+  .customer-status { grid-area: status; }
+  .customer-order { grid-area: order; font-size: 12px; }
+  .customer-balance { grid-area: balance; max-width: 43vw; }
+  .customer-balance strong { font-size: 12px; }
+  .customer-status, .customer-order { margin-left: 41px; }
+}
+@media (max-width: 380px) {
+  .customer-add { padding-inline: 10px; gap: 5px; font-size: 13px; }
+}
+
 .people-bar { margin-bottom: 14px; }
-.paused { margin-top: 18px; }
 .elsewhere { margin-top: 16px; } .elsewhere a { font-weight: 700; }
 .people-found { margin-bottom: 8px; }
 

@@ -1,9 +1,8 @@
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { useOwed } from './actions.jsx'
 import Icon from './art/icons.jsx'
 import { keys, useResource } from './data.jsx'
-import { Btn, Chips, Empty, Head, More, Tag, Wait, useSome } from './kit.jsx'
+import { Btn, Chips, Empty, Head, Seg, Tag, Wait, useSome } from './kit.jsx'
 import { NONE, dayName, fmtShort, isoToday, money, num, plural } from './lib.js'
 import { Tabs } from './nav.jsx'
 import { isCurrent } from './OrderForm.jsx'
@@ -18,56 +17,133 @@ function usePeople() {
   const [params, setParams] = useSearchParams()
   const [q, setQ] = useState(params.get('q') ?? '')
   const [adding, setAdding] = useState(false)
-  const show = (id) => setParams(id ? { id } : {}, { replace: true })
+  const show = (id) => setParams((previous) => {
+    const next = new URLSearchParams(previous)
+    if (id) next.set('id', id)
+    else next.delete('id')
+    return next
+  }, { replace: true })
   const open = people.find((c) => String(c.id) === params.get('id'))
   return { res, people, q, setQ, adding, setAdding, show, open }
 }
-const Search = ({ q, setQ, children }) => <label className="searchbox"><Icon name="search" /><input type="search" placeholder="Name or town" aria-label={children} value={q} onChange={(e) => setQ(e.target.value)} /></label>
+const Search = ({ q, setQ, children, placeholder = 'Name or town' }) => <label className="searchbox"><Icon name="search" /><input type="search" placeholder={placeholder} aria-label={children} value={q} onChange={(e) => setQ(e.target.value)} /></label>
 const Elsewhere = ({ n, to, name, q }) => (n > 0 ? <p className="muted elsewhere">{plural(n, 'match', 'matches')} under <Link to={`${to}?q=${encodeURIComponent(q.trim())}`}>{name}</Link></p> : null)
 
-// The people who buy from you. Tap one for everything about them: call, take an order, get paid, change their standing order or prices.
-export default function Customers() {
-  const { res, people, q, setQ, adding, setAdding, show, open } = usePeople()
-  const orders = useResource(keys.orders).data?.orders ?? NONE
-  const summary = useResource(keys.customerSummary).data?.customers ?? NONE
-  const rota = useResource(keys.rota).data?.items ?? NONE
-  const owed = useOwed()
-  const today = isoToday()
-  const words = q.trim()
-  const customers = people.filter(isCustomer)
-  const sold = new Map(summary.map((s) => [s.customer_id, s]))
-  const found = customers.filter((c) => matches(c, q)).sort((a, b) => (sold.get(b.id)?.total_sold ?? 0) - (sold.get(a.id)?.total_sold ?? 0) || a.name.localeCompare(b.name))
-  const active = found.filter((c) => c.active), paused = found.filter((c) => !c.active)
-  const others = words ? people.filter((c) => !isCustomer(c) && matches(c, q)).length : 0
+const CUSTOMER_SCOPES = [['all', 'All'], ['active', 'Active'], ['paused', 'Paused']]
+const OVERVIEW = [
+  ['next', 'With an upcoming delivery', 'deliver', 'tone-deliver'],
+  ['standing', 'On standing orders', 'repeat', 'tone-sow'],
+  ['overdue', 'Overdue accounts', 'paid', 'customer-overdue'],
+]
+const inScope = (row, scope) => scope === 'all' || Boolean(row[scope])
+const names = new Intl.Collator('en-GB', { sensitivity: 'base', numeric: true })
+const byName = (a, b) => names.compare(a.c.name, b.c.name)
 
-  const card = (c) => {
-    const due = owed.find((x) => x.customer_id === c.id)
-    const next = orders.filter((o) => o.customer_id === c.id && o.delivery_date >= today && (o.status === 'confirmed' || o.status === 'draft')).map((o) => o.delivery_date).sort()[0]
-    const weekly = rota.some((r) => r.customer_id === c.id && isCurrent(r)), last = sold.get(c.id)?.last_delivery
-    return (
-      <button key={c.id} type="button" className={`card cust${c.active ? '' : ' off'}`} onClick={() => show(c.id)}>
-        <b>{c.name}</b>
-        <small>{about(c)}</small>
-        <span className="row wrap cust-tags">
-          {next && <Tag tone="blue" icon="deliver">{dayName(next)}</Tag>}
-          {c.active && weekly && <Tag icon="repeat">Standing</Tag>}
-          {!next && !(c.active && weekly) && sold.has(c.id) && <Tag icon="history">{last ? `Last ${fmtShort(last)}` : 'No orders yet'}</Tag>}
-          {due && <Tag tone={due.overdue > 0 ? 'bad' : 'plum'} icon="paid">{money(due.owed)}{due.overdue > 0 ? ' late' : ''}</Tag>}
+function CustomerRow({ row, show, ready }) {
+  const { c, next, last, standing, balance, overdue, paused } = row
+  const initials = c.name.trim().split(/\s+/).slice(0, 2).map((word) => [...word][0]).join('')
+  return (
+    <li>
+      <button type="button" className="customer-row" onClick={() => show(c.id)} aria-label={`Open ${c.name}`} aria-describedby={`customer-details-${c.id}`}>
+        <span className="customer-identity">
+          <span className="customer-initials" data-type={c.customer_type} aria-hidden="true">{initials}</span>
+          <span><strong>{c.name}</strong>{about(c) && <small>{about(c)}</small>}</span>
+        </span>
+        <span className="customer-status">
+          <Tag tone={paused ? '' : 'good'} icon={paused ? 'pause' : undefined}>{paused ? 'Paused' : 'Active'}</Tag>
+          {standing && <Tag icon="repeat">Standing</Tag>}
+        </span>
+        <span className="customer-order">
+          {next ? <><Icon name="deliver" /><span>{dayName(next)}</span></> : <span className="muted">{last ? `Last ${fmtShort(last)}` : ready.next && ready.history ? 'No orders yet' : '—'}</span>}
+        </span>
+        <span className="customer-balance">
+          {balance > 0 ? <><strong>{money(balance)}</strong>{overdue && <Tag tone="bad">Overdue</Tag>}</> : <span className="muted">—</span>}
+        </span>
+        <Icon name="right" className="customer-arrow" />
+        <span id={`customer-details-${c.id}`} className="vh">
+          {[about(c), paused ? 'Paused' : 'Active', standing && 'Standing order', next && `Next delivery ${dayName(next)}`,
+            !next && last && `Last delivery ${fmtShort(last)}`, balance > 0 && `${money(balance)} outstanding`, overdue && 'Overdue'].filter(Boolean).join('. ')}
         </span>
       </button>
-    )
+    </li>
+  )
+}
+
+export default function Customers() {
+  const { res, people, q, setQ, adding, setAdding, show, open } = usePeople()
+  const orders = useResource(keys.orders)
+  const summary = useResource(keys.customerSummary)
+  const rota = useResource(keys.rota)
+  const receivables = useResource(keys.receivables)
+  const [scope, setScope] = useState('all')
+  const [sort, setSort] = useState('name')
+  const today = isoToday()
+  const words = q.trim()
+  const ready = { next: !!orders.data, standing: !!rota.data, overdue: !!receivables.data, history: !!summary.data }
+  const upcoming = new Map()
+  for (const o of orders.data?.orders ?? NONE) {
+    if (!o.delivery_date || o.delivery_date < today || (o.status !== 'confirmed' && o.status !== 'draft')) continue
+    const previous = upcoming.get(o.customer_id)
+    if (!previous || o.delivery_date < previous) upcoming.set(o.customer_id, o.delivery_date)
   }
-  const grid = (list) => <div className="grid" style={{ '--w': '236px' }}>{list.map(card)}</div>
-  const start = <Btn icon="plus" kind="primary" onClick={() => setAdding(true)}>New customer</Btn>
+  const sold = new Map((summary.data?.customers ?? NONE).map((s) => [s.customer_id, s]))
+  const standing = new Set((rota.data?.items ?? NONE).filter(isCurrent).map((r) => r.customer_id))
+  const balances = new Map()
+  const overdue = new Set()
+  for (const r of receivables.data?.items ?? NONE) {
+    balances.set(r.customer_id, (balances.get(r.customer_id) ?? 0) + Number(r.balance_owed))
+    if (r.days_overdue > 0) overdue.add(r.customer_id)
+  }
+  const customers = people.filter(isCustomer).map((c) => ({
+    c, active: c.active, paused: !c.active, next: upcoming.get(c.id), standing: c.active && standing.has(c.id),
+    last: sold.get(c.id)?.last_delivery, sales: sold.get(c.id)?.total_sold ?? 0,
+    balance: balances.get(c.id) ?? 0, overdue: overdue.has(c.id),
+  }))
+  const found = customers.filter((row) => inScope(row, scope) && matches(row.c, words))
+  if (sort === 'sales') found.sort((a, b) => b.sales - a.sales || byName(a, b))
+  else if (sort === 'delivery') found.sort((a, b) => (a.next ?? '9').localeCompare(b.next ?? '9') || byName(a, b))
+  else found.sort(byName)
+  const [shown, more] = useSome(found, 40, JSON.stringify([scope, sort, words]))
+  const others = words ? people.filter((c) => !isCustomer(c) && matches(c, words)).length : 0
+
+  const start = <Btn className="customer-add" icon="plus" kind="primary" onClick={() => setAdding(true)}>New customer</Btn>
   return (
     <>
       <Head title="Customers"><Tabs of="/customers" />{start}</Head>
-      {people.length > 8 && <div className="row wrap people-bar"><Search q={q} setQ={setQ}>Find a customer</Search><span className="muted">{plural(active.length, 'customer')}</span></div>}
       <Wait res={res} />
+      {customers.length > 0 && <>
+        <div className="customer-overview" role="group" aria-label="Filter by customer activity">
+          {OVERVIEW.map(([key, label, icon, tone]) => (
+            <button key={key} type="button" className={`customer-metric ${tone}`} aria-pressed={scope === key} disabled={!ready[key]} onClick={() => setScope(scope === key ? 'all' : key)}>
+              <span className="customer-metric-icon"><Icon name={icon} /></span>
+              <span className="customer-metric-copy"><strong>{ready[key] ? num(customers.filter((row) => inScope(row, key)).length) : '—'}</strong><span>{label}</span></span>
+              <Icon name="right" className="customer-metric-arrow" />
+            </button>
+          ))}
+        </div>
+        <section className="customer-directory" aria-label="Customer directory">
+          <div className="customer-tools">
+            <Search q={q} setQ={setQ} placeholder="Name, town or postcode">Find a customer</Search>
+            <Seg value={scope} onChange={setScope} options={CUSTOMER_SCOPES} label="Customer status" />
+            <label className="customer-sort"><span className="vh">Sort customers</span><select value={sort} onChange={(e) => setSort(e.target.value)}>
+              <option value="name">Name A–Z</option>
+              <option value="delivery" disabled={!ready.next}>Next delivery</option>
+              <option value="sales" disabled={!ready.history}>Highest sales</option>
+            </select></label>
+          </div>
+          <p className="customer-count" role="status">{num(found.length)} of {plural(customers.length, 'customer')}</p>
+          {!found.length ? <Empty art={<Icon name="search" size={40} />} title="No customers match"
+            action={<Btn onClick={() => { setQ(''); setScope('all') }}>Clear filters</Btn>} /> : <>
+            <div className="customer-columns" aria-hidden="true">
+              <span>Customer</span><span>Status</span><span>Delivery</span><span>Outstanding</span>
+            </div>
+            <ul className="customer-list">{shown.map((row) => <CustomerRow key={row.c.id} row={row} show={show} ready={ready} />)}</ul>
+            {more}
+          </>}
+        </section>
+      </>}
       {res.data && !customers.length && !words && <Empty art={<Icon name="customers" size={56} />} title="No customers yet" action={start}>A name is enough to start.</Empty>}
-      {words && !found.length && <Empty art={<Icon name="search" size={48} />} title="No customer matches" />}
-      {grid(active)}
-      {paused.length > 0 && <div className="paused"><More key={words ? 'found' : 'all'} label={`Paused (${paused.length})`} open={!!words}>{grid(paused)}</More></div>}
+      {res.data && !customers.length && words && <Empty art={<Icon name="search" size={40} />} title="No customers match" action={<Btn onClick={() => setQ('')}>Clear search</Btn>} />}
       <Elsewhere n={others} to="/customers/prospects" name="Prospects" q={q} />
       {open && <Person key={open.id} c={open} onClose={() => show(null)} />}
       {adding && <NewPerson onClose={() => setAdding(false)} onOpen={(id) => { setAdding(false); show(id) }} />}

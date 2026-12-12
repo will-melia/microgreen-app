@@ -1,6 +1,6 @@
 import { authHeader } from './auth.jsx'
 
-// The browser's side of the assistant. The server side (POST /api/agent/chat) is not built yet; this is the contract it has to meet.
+// The browser's side of the assistant. The server side is server/agent/chat.js; `page` tells it which page the question was asked on.
 //   request   { message, chat_id, page, history: [{ role: 'user' | 'assistant', text }] }   (history = the last few turns)
 //   answer    either a stream of plain text (content-type text/plain: each chunk is appended as it arrives)
 //             or JSON { ok: true, reply } / { ok: false, error }

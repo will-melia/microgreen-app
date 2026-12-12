@@ -72,7 +72,7 @@ async function report(c, userId, b, deliveryBreak = b, after = null) {
       order by o.delivery_date, cu.name`, [userId, deliveryBreak.first_day, deliveryBreak.last_day, only]) : { rows: [] }
   const out = { dropped: [], decide: [], fixed: [] }
   for (const o of orders) {
-    const one = { order_id: o.id, customer_name: o.customer_name, date: o.date, total: o.total }
+    const one = { order_id: o.id, customer_id: o.customer_id, customer_name: o.customer_name, date: o.date, total: o.total }
     if (o.held_status) out.dropped.push(one)
     else if (o.status === 'delivered') out.fixed.push({ ...one, why: 'delivered' })
     else if (o.invoice_ref || o.paid > 0) out.fixed.push({ ...one, why: o.paid > 0 ? 'paid' : 'invoiced' })
@@ -159,7 +159,7 @@ async function apply(c, userId, v, breakId, choices, extension) {
   const have = new Set(made.map((o) => `${o.customer_id}|${o.day}`))
   const { rows: names } = await c.query('select id, name from customers where user_id = $1', [userId])
   const nameOf = new Map(names.map((n) => [n.id, n.name]))
-  out.not_made = [...dueBefore.values()].filter((d) => !have.has(d.key)).map((d) => ({ customer_name: nameOf.get(d.customer_id), date: d.day }))
+  out.not_made = [...dueBefore.values()].filter((d) => !have.has(d.key)).map((d) => ({ customer_id: d.customer_id, customer_name: nameOf.get(d.customer_id), date: d.day }))
     .sort((x, y) => x.date.localeCompare(y.date) || x.customer_name.localeCompare(y.customer_name))
 
   const blocked = new Set(after.cannot_grow.map((i) => `${i.crop_id}|${i.sow_by}`))
@@ -169,6 +169,16 @@ async function apply(c, userId, v, breakId, choices, extension) {
     .filter((i) => i.trays > 0)
   out.sowing_during = v.sowing ? after.items.filter((i) => i.trays_to_sow > 0 && i.sow_by >= v.first_day && i.sow_by <= v.last_day).map((i) => ({ crop_id: i.crop_id, crop_name: i.crop_name, sow_by: i.sow_by, trays: i.trays_to_sow })) : []
   return { id: breakId ?? saved, ...out }
+}
+
+// Stable across a preview rollback, which may have generated orders using sequence values.
+export function holidayOrderImpact(report) {
+  const key = (row) => `${row.customer_id}:${row.date}`
+  return {
+    held: (report.dropped ?? []).map(key).sort(),
+    cancelled: (report.decide ?? []).filter((row) => row.choice === 'cancel').map(key).sort(),
+    skipped: (report.not_made ?? []).map(key).sort(),
+  }
 }
 
 class Preview extends Error { constructor(out) { super('preview'); this.out = out } }
@@ -182,6 +192,9 @@ const mutate = (req, breakId) => {
   return (preview) => req.db.tx(async (c) => {
     const out = await apply(c, req.auth.userId, v, breakId, choices, extension)
     if (preview) throw new Preview(out)               // the transaction is rolled back: nothing was changed
+    if (b.expected_order_impact !== undefined && JSON.stringify(holidayOrderImpact(out)) !== b.expected_order_impact) {
+      throw new HttpError(409, 'The orders affected by that holiday have changed. Check the new preview before saving.')
+    }
     return out
   }).catch((e) => { if (e instanceof Preview) return e.out; throw e })
 }

@@ -1,0 +1,33 @@
+/* The Memory page: what the assistant remembers. Built from the app's own panels, rows and fields; only the tree and the editor are new. */
+.memory { columns: 2 440px; column-gap: 14px; }
+.memory > .panel { break-inside: avoid; margin-bottom: 14px; display: grid; gap: 10px; align-content: start; }
+.memory > .panel > header { margin-bottom: 0; }
+.memory .rows { list-style: none; }
+
+.mem-search { display: grid; gap: 12px; margin-bottom: 16px; }
+.mem-search .searchbox { max-width: 520px; }
+.mem-none { color: var(--soft); padding: 8px 0 2px; }
+.mem-clamp { display: -webkit-box !important; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
+
+.mem-rem input[type=date] { width: auto; min-height: 38px; }
+.mem-rem { flex-wrap: wrap; }
+
+.mem-tree { list-style: none; display: grid; gap: 2px; padding: 0; }
+.mem-tree .mem-tree { margin: 2px 0 0 12px; padding-left: 10px; border-left: 2px solid var(--line); }
+.mem-fhead { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 50px; padding: 6px 8px; border-radius: 10px; text-align: left; }
+.mem-fhead:hover { background: #f5f4ee; }
+.mem-fhead > .i { width: 18px; height: 18px; flex: none; color: var(--soft); transform: rotate(-90deg); transition: transform .15s; }
+.mem-fhead[aria-expanded="true"] > .i { transform: none; }
+.mem-fhead b { font-weight: 720; }
+.mem-fhead small { display: block; color: var(--soft); }
+.mem-fbody { display: grid; gap: 10px; padding: 4px 0 12px 12px; }
+.mem-tool { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+
+.mem-text { min-height: 300px; font-family: var(--mono); font-size: 14px; line-height: 1.55; }
+.mem-links { display: flex; flex-wrap: wrap; gap: 7px; }
+.mem-link { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 13px; border-radius: 12px; border: 1.500px solid var(--line-2); background: #fff; font-weight: 650; color: var(--forest); text-align: left; }
+.mem-link:hover { border-color: var(--sage); }
+.mem-link .i { width: 18px; height: 18px; }
+.mem-versions { list-style: none; }
+.mem-versions pre { margin-top: 8px; padding: 10px 12px; max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 10px; background: #f5f4ee; font: 13px/1.5 var(--mono); }
+.mem-versions li { align-items: flex-start; }
