@@ -85,7 +85,8 @@ test('model inputs are observed and validated, runs are cached, and only the sow
   assert.equal(checked(await refresh(u)).state, 'ready')
   assert.equal(calls, 1)
   assert.ok(prompt.customers.find((c) => c.id === customer).history.some((r) => r[0] === past && r[3] === 7))
-  assert.ok(prompt.real.some((o) => o.customer_id === second))
+  assert.deepEqual(prompt.customers.map((c) => c.id), [customer])                  // one customer a call
+  assert.ok(!prompt.real.some((o) => o.customer_id === second))                    // with only their own orders
   const status = checked(await read(u))
   assert.deepEqual(status.forecast.rows.map((p) => [p.qty, p.order_ids]), [[3, [past]]])
   assert.ok(status.growing.some((r) => r.expected === 3 && r.spare === 2))
