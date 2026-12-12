@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { scoped } from './auth/middleware.js'
 import { HttpError } from './auth/validate.js'
-import { body, days, int, num, text } from './input.js'
+import { body, bool, days, int, num, text } from './input.js'
 
 // Per-user settings: currency, timezone, the alternate-week rota anchor, working days and tray size.
 export const router = Router()
@@ -12,6 +12,7 @@ export const DEFAULT_SETTINGS = {
   planting_days: [], harvest_days: [], delivery_days: [],
   tray_name: null, tray_length_cm: null, tray_width_cm: null, default_unit: 'punnet',
   invoice_prefix: 'INV-', invoice_next_no: 1, payment_details: null,
+  forecast_enabled: false, forecast_margin: 0, forecast_days: null,
 }
 
 /** This user's settings, or the defaults (saved: false) until they save some. */
@@ -19,7 +20,7 @@ export async function loadSettings(db, userId) {
   const { rows: [s] } = await db.query(
     `select currency, timezone, rota_week1_start::text as rota_week1_start, planting_days, harvest_days, delivery_days,
             tray_name, tray_length_cm::float8 as tray_length_cm, tray_width_cm::float8 as tray_width_cm, default_unit,
-            invoice_prefix, invoice_next_no, payment_details
+            invoice_prefix, invoice_next_no, payment_details, forecast_enabled, forecast_margin, forecast_days
        from user_settings where user_id = $1`, [userId])
   return s ? { ...s, saved: true } : { ...DEFAULT_SETTINGS, saved: false }
 }
@@ -29,6 +30,9 @@ router.get('/settings', async (req, res) => {
 })
 
 const PARSERS = {
+  forecast_enabled: (v) => bool(v, 'Predict orders'),
+  forecast_margin: (v) => int(v, 'Spare percentage', { min: 0, max: 100 }),
+  forecast_days: (v) => v == null || v === '' ? null : int(v, 'Days ahead', { min: 7, max: 42 }),
   currency: (v) => {
     const c = typeof v === 'string' ? v.trim().toUpperCase() : ''
     if (!/^[A-Z]{3}$/.test(c)) throw new HttpError(400, 'Currency must be a 3-letter code such as GBP.')

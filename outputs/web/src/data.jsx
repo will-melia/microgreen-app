@@ -114,20 +114,21 @@ export const keys = {
   costSettings: '/api/costs/settings',
   trials: '/api/experiments',
   // six weeks of deliveries: far enough ahead that everything to sow this week is in it, however slow the crop
-  forecast: () => `/api/forecast?from=${isoToday()}&to=${addDays(isoToday(), 41)}`,
+  plantingForecast: '/api/planting-forecast',
+  forecast: () => `/api/forecast?from=${isoToday()}&to=${addDays(isoToday(), 41)}&details=1`,
 }
 
 // What a change can move, so every number on every page stays right without anyone pressing refresh.
 const MONEY = ['/api/profit', '/api/sales', '/api/receivables', '/api/customers/summary']
 export const CHANGES = {
-  trays: ['/api/plantings', '/api/harvests', '/api/discards', '/api/yield', '/api/forecast', '/api/harvest-plan', '/api/seed-batches', '/api/costs/per-tray', '/api/products/costs', '/api/profit', '/api/experiments'],
-  orders: ['/api/orders', '/api/shops', '/api/breaks', '/api/products?one_off', '/api/packing', '/api/forecast', '/api/harvest-plan', '/api/customers', ...MONEY],       // an order can make a prospect a customer
-  standing: ['/api/rota', '/api/customers', '/api/orders', '/api/packing', '/api/forecast', '/api/harvest-plan', '/api/settings', ...MONEY],
-  products: ['/api/products', '/api/orders', '/api/packing', '/api/forecast', '/api/harvest-plan', '/api/costs', ...MONEY],
+  trays: ['/api/planting-forecast', '/api/plantings', '/api/harvests', '/api/discards', '/api/yield', '/api/forecast', '/api/harvest-plan', '/api/seed-batches', '/api/costs/per-tray', '/api/products/costs', '/api/profit', '/api/experiments'],
+  orders: ['/api/planting-forecast', '/api/orders', '/api/shops', '/api/breaks', '/api/products?one_off', '/api/packing', '/api/forecast', '/api/harvest-plan', '/api/customers', ...MONEY],       // an order can make a prospect a customer
+  standing: ['/api/planting-forecast', '/api/rota', '/api/customers', '/api/orders', '/api/packing', '/api/forecast', '/api/harvest-plan', '/api/settings', ...MONEY],
+  products: ['/api/planting-forecast', '/api/products', '/api/orders', '/api/packing', '/api/forecast', '/api/harvest-plan', '/api/costs', ...MONEY],
   costs: ['/api/costs', '/api/products/costs', '/api/seed-batches', '/api/plantings', '/api/orders', ...MONEY],
-  breaks: ['/api/breaks', '/api/orders', '/api/packing', '/api/forecast', '/api/harvest-plan', '/api/plantings', '/api/harvests', '/api/customers', ...MONEY],
-  days: ['/api/day-moves', '/api/forecast', '/api/harvest-plan', '/api/plantings', '/api/harvests', '/api/settings', '/api/guide', '/api/rota', '/api/orders', '/api/packing', ...MONEY],
-  crops: ['/api/crops', '/api/guide', '/api/plantings', '/api/harvests', '/api/forecast', '/api/harvest-plan', '/api/costs', '/api/products', '/api/packing', '/api/orders', ...MONEY],
+  breaks: ['/api/planting-forecast', '/api/breaks', '/api/orders', '/api/packing', '/api/forecast', '/api/harvest-plan', '/api/plantings', '/api/harvests', '/api/customers', ...MONEY],
+  days: ['/api/planting-forecast', '/api/day-moves', '/api/forecast', '/api/harvest-plan', '/api/plantings', '/api/harvests', '/api/settings', '/api/guide', '/api/rota', '/api/orders', '/api/packing', ...MONEY],
+  crops: ['/api/planting-forecast', '/api/crops', '/api/guide', '/api/plantings', '/api/harvests', '/api/forecast', '/api/harvest-plan', '/api/costs', '/api/products', '/api/packing', '/api/orders', ...MONEY],
 }
 
 const preloadKeys = () => [keys.me, keys.crops, keys.settings, keys.orders, keys.forecast(), keys.harvestPlan, keys.dayMoves, keys.breaks, keys.plantings, keys.guide, keys.receivables, keys.customers, keys.products, keys.oneOffs,

@@ -9,6 +9,8 @@ import { router as authRouter } from './auth/routes.js'
 import { adminRouter } from './auth/admin.js'
 import { oauthRouter } from './auth/oauth.js'
 import { saving } from './automatic.js'
+import { router as forecastRouter } from './planting-forecast/routes.js'
+import { afterForecastInput } from './planting-forecast/store.js'
 import { router as growRouter } from './grow.js'
 import { router as onboardingRouter } from './onboarding.js'
 import { router as settingsRouter } from './settings.js'
@@ -49,6 +51,7 @@ export function createApp({ testClock } = {}) {
   })
 
   app.use(saving)
+  app.use(afterForecastInput)
   if (testClock) {
     app.use('/api', testClock.onTestDay)
     app.use('/api/test-clock', testClock.router)
@@ -60,7 +63,7 @@ export function createApp({ testClock } = {}) {
   app.use('/api/billing', billingRouter)
   // Everything below needs a signed-in user and runs its queries as that user (req.db, row-level security).
   // (reports before sales: /rota/week must win over /rota/:id)
-  for (const r of [settingsRouter, daysRouter, cropsRouter, growRouter, costsRouter, reportsRouter, salesRouter, productsRouter, ordersRouter, moveOrderRouter, packingRouter, experimentsRouter, savesRouter, breaksRouter, shopsRouter, agentRouter, memoryRouter]) {
+  for (const r of [settingsRouter, daysRouter, cropsRouter, growRouter, costsRouter, reportsRouter, forecastRouter, salesRouter, productsRouter, ordersRouter, moveOrderRouter, packingRouter, experimentsRouter, savesRouter, breaksRouter, shopsRouter, agentRouter, memoryRouter]) {
     app.use('/api', r)
   }
   app.use('/api', (_req, res) => res.status(404).json({ ok: false, error: 'Not found.' }))

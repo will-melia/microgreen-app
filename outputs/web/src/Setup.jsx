@@ -5,8 +5,8 @@ import { shortName } from './art/art.jsx'
 import MoveDay from './MoveDay.jsx'
 import { BreakList } from './Breaks.jsx'
 import { keys, useResource, write } from './data.jsx'
-import { Btn, Err, Field, Form, Head, Panel, Wait, toast, tryTo, useSave } from './kit.jsx'
-import { DAY_LONG, NONE, WEEKDAYS } from './lib.js'
+import { Btn, Err, Field, Form, Head, Panel, Switch, Wait, toast, tryTo, useSave } from './kit.jsx'
+import { DAY_LONG, NONE, WEEKDAYS, plural } from './lib.js'
 
 // The few things the app needs to know once. Days save as you tap them; everything else shows Save when you change it.
 const CURRENCIES = [['GBP', '£ pounds'], ['EUR', '€ euros'], ['USD', '$ dollars'], ['AUD', 'A$ Australia'], ['CAD', 'C$ Canada'], ['NZD', 'NZ$ New Zealand']]
@@ -23,6 +23,7 @@ export default function Setup({ user, signOut, reloadUser }) {
       <div className="setup">
         <Farm farm={me.farm} />
         {!fresh && <Days s={s} />}
+        {!fresh && <ForecastSettings s={s} />}
         {!fresh && <Panel title="Time off" icon="calendar"><p className="muted">A holiday or any days closed. Standing orders skip those days and carry on afterwards. For one customer going away, open them under Customers.</p><BreakList /></Panel>}
         {!fresh && <Invoices s={s} />}
         <You me={me.me} onSaved={reloadUser} />
@@ -79,6 +80,29 @@ function Days({ s }) {
       {move && <MoveDay kind={move} onClose={() => setMove(null)} />}
     </Panel>
   )
+}
+
+function ForecastSettings({ s }) {
+  const info = useResource(s.forecast_enabled ? keys.plantingForecast : null).data
+  const guide = useResource(keys.guide).data?.guide ?? NONE
+  const automaticDays = Math.min(42, Math.max(21, Math.ceil(Math.max(0, ...guide.map((crop) => crop.days_to_harvest ?? 0))) + 7))
+  const start = { forecast_enabled: s.forecast_enabled, forecast_margin: s.forecast_margin, forecast_days: s.forecast_days ?? '' }
+  const estimate = info?.settings.spare_per_week
+  const suggestion = info?.margin_suggestion
+  return <Box key={JSON.stringify(start)} title="Planting forecast" icon="sow" start={start}
+    onSave={(f) => write('/api/settings', { method: 'PUT', body: f }, ['/api/settings', '/api/forecast', '/api/planting-forecast'])}>
+    {(f, set, setF) => <>
+      <Switch on={f.forecast_enabled} onChange={() => setF({ ...f, forecast_enabled: !f.forecast_enabled })}>Predict orders</Switch>
+      <div className="two">
+        <Field label="Spare trays (%)"><input type="number" min="0" max="100" step="1" required value={f.forecast_margin} onChange={set('forecast_margin')} /></Field>
+        <Field label="How far ahead (days)"><input type="number" min="7" max="42" step="1" placeholder={String(automaticDays)} value={f.forecast_days} onChange={set('forecast_days')} /></Field>
+      </div>
+      <p className="muted">{Number(f.forecast_margin) && estimate != null && Number(f.forecast_margin) === s.forecast_margin
+        ? `This adds about ${plural(estimate, 'spare tray')} across a forecast week.`
+        : `Adds ${Number(f.forecast_margin) || 0}% to expected demand before it is rounded to whole trays.`} Leave days blank to use {automaticDays} days for your current crops.</p>
+      {suggestion && <p>From {suggestion.weeks} weeks of checks, {suggestion.percentage}% would have covered {Math.round(suggestion.coverage * 100)}% of observed irregular demand.</p>}
+    </>}
+  </Box>
 }
 
 function Invoices({ s }) {

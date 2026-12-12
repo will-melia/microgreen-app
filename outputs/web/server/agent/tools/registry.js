@@ -3,6 +3,7 @@ import { asksFirst } from './confirm.js'
 import existing from './defs/existing.js'
 import history from './defs/history.js'
 import today from './defs/today.js'
+import forecast from './defs/forecast.js'
 import sowing from './defs/sowing.js'
 import seed from './defs/seed.js'
 import crops from './defs/crops.js'
@@ -59,7 +60,7 @@ export function validateRegistry(specs) {
   return specs
 }
 
-export const all = validateRegistry([...existing, ...history, ...today, ...sowing, ...seed, ...crops, ...products, ...cropPrices, ...customers, ...standing, ...orders, ...shops, ...packing, ...payments, ...holidays, ...movedDays, ...money, ...costs, ...trials, ...setup])
+export const all = validateRegistry([...existing, ...history, ...today, ...forecast, ...sowing, ...seed, ...crops, ...products, ...cropPrices, ...customers, ...standing, ...orders, ...shops, ...packing, ...payments, ...holidays, ...movedDays, ...money, ...costs, ...trials, ...setup])
 export const byName = new Map(all.map((spec) => [spec.name, spec]))
 export const groups = Object.entries(about).map(([group, label]) => ({
   group, count: all.filter((spec) => spec.group === group).length, about: label,

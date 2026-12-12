@@ -32,8 +32,17 @@ export const sow = (rows, { on } = {}) => tryTo(async () => {
       label: wayName(w) || 'Usual', trays: w.trays,
       ...(w.seed ? { seed_g_per_tray: Number(w.seed) } : {}), ...(w.bag ? { seed_batch_id: Number(w.bag) } : {}), ...(w.medium ? { medium: w.medium } : {}), ...(w.note ? { notes: w.note } : {}),
     }))]
+    let confirmed = r.parts ? sum(r.parts, (part) => part.confirmed_to_sow ?? part.trays_to_sow) : r.trays
+    const hasForecastTrays = r.parts?.some((part) => part.expected_to_sow || part.spare_to_sow)
+    const split = hasForecastTrays ? groups.flatMap((group) => {
+      const forOrders = Math.min(confirmed, group.trays)
+      confirmed -= forOrders
+      const surplus = group.trays - forOrders
+      return [...(forOrders ? [{ ...group, trays: forOrders }] : []),
+        ...(surplus ? [{ ...group, trays: surplus, label: group.label === 'Usual' ? 'Forecast' : group.label, forecast_surplus: true }] : [])]
+    }) : groups
     const changed = [ways.some((w) => w.seed) && 'Seed weight', ways.some((w) => w.bag) && 'Seed bag', ways.some((w) => w.medium) && 'Compost', ways.some((w) => w.note) && 'Note'].filter(Boolean).join(', ')
-    return { crop_id: r.crop_id, groups, ...(r.trial && ways.length ? { trial: { title: `${shortName(r.crop_name)}: ${ways.map(wayName).join(' / ')}`.slice(0, 120), variable: changed } } : {}) }
+    return { crop_id: r.crop_id, groups: split, ...(r.trial && ways.length ? { trial: { title: `${shortName(r.crop_name)}: ${ways.map(wayName).join(' / ')}`.slice(0, 120), variable: changed } } : {}) }
   })
   const what = { ...(on && on !== isoToday() ? { on } : {}), rows: asked }
   const sent = !had ? what : { ...what, rows: asked.map((r) => ({ ...r, expect_sown: sum(had.filter((p) => p.crop_id === r.crop_id && day10(p.sown_on) === day), (p) => p.trays) })) }
@@ -203,6 +212,7 @@ export function useShelf() {
     return {
       key: `${p.crop_id}|${sown}`, crop_id: p.crop_id, crop_name: p.crop_name, ids, parts, sown, due, ready, age, total, planned,
       trays: sum(parts, (x) => x.trays), trays_remaining: sum(parts, (x) => x.trays_remaining),
+      expired_forecast_trays: sum(parts.filter((x) => x.forecast_surplus && x.final_on && x.final_on < today), (x) => x.trays_remaining),
       // how many of them to cut today; `unsure` = there are orders, but nobody has said what a tray gives
       snipped: sum(parts, (x) => x.snipped_g ?? 0),                          // grams gone from an opened tray
       suggest, unsure: item?.needed === null && plan.cutting_days.length > 0,

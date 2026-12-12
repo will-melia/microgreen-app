@@ -37,14 +37,14 @@ export const traysFor = (grams, gPerTray) => Math.ceil(grams / gPerTray - 1e-9)
  * { needs: [{ crop_id, date, was, grams }] (was = the day a moved order was first for, else null), dates: [every day with a delivery], missing: { pack_weights, product_crops, mix_components } }
  * Crops of an order that are cut already (orders.cut_crops) need nothing more. With `order`, only what that one order takes, whatever its state.
  */
-export async function cropNeeds(db, userId, from, to, crops, { order = null, byCustomer = false } = {}) {
+export async function cropNeeds(db, userId, from, to, crops, { order = null, byCustomer = false, details = false, predictions = [] } = {}) {
   const rows = async (sql, params = [userId]) => (await db.query(sql, params)).rows
   const ordered = await rows(
     `select o.delivery_date::text as d, o.moved_from::text as was, ${order == null ? 'o.cut_crops' : 'null'} as cut, l.crop_id, l.product_id, l.unit,
-            ${byCustomer ? 'o.customer_id' : 'null'} as customer_id, sum(l.qty_ordered)::int as qty
+            ${byCustomer ? 'o.customer_id' : 'null'} as customer_id, ${details ? 'o.id' : 'null'} as order_id, sum(l.qty_ordered)::int as qty
        from orders o join order_lines l on l.order_id = o.id and l.user_id = o.user_id
       where o.user_id = $1 and ${order == null ? "o.status in ('draft', 'confirmed', 'delivered')" : 'o.id = $4'} and o.shop_bill_for is null and o.delivery_date between $2::date and $3::date and l.unit <> 'receipt'
-      group by 1, 2, 3, 4, 5, 6, 7`, order == null ? [userId, from, to] : [userId, from, to, order])
+      group by 1, 2, 3, 4, 5, 6, 7, 8`, order == null ? [userId, from, to] : [userId, from, to, order])
   const standing = order != null ? [] : await rows(
     `select g.d::date::text as d, r.crop_id, r.product_id, r.unit, ${byCustomer ? 'r.customer_id' : 'null'} as customer_id, sum(r.qty)::int as qty
        from generate_series($2::date, $3::date, interval '1 day') as g(d)
@@ -52,7 +52,13 @@ export async function cropNeeds(db, userId, from, to, crops, { order = null, byC
       where not exists (select 1 from orders o where o.user_id = $1 and o.customer_id = r.customer_id
                            and o.rota_date = g.d::date and o.source = 'rota')
       group by 1, 2, 3, 4, 5`, [userId, from, to])
-  const demand = [...ordered, ...standing]
+  return convertNeeds(db, userId, crops, [...ordered, ...standing, ...predictions.map((p) => ({
+    d: p.delivery_date, product_id: p.product_id, qty: p.qty, customer_id: p.customer_id, prediction: p,
+  }))], { byCustomer })
+}
+
+export async function convertNeeds(db, userId, crops, demand, { byCustomer = false } = {}) {
+  const rows = async (sql) => (await db.query(sql, [userId])).rows
   const packs = await rows('select crop_id, unit, grams::float8 as grams from pack_weights where user_id = $1')
   const mixes = await rows('select mix_crop_id, component_crop_id, share_pct::float8 as pct from mix_components where user_id = $1')
   const prodCrops = await rows('select product_id, crop_id, grams::float8 as grams from product_crops where user_id = $1')
@@ -66,8 +72,8 @@ export async function cropNeeds(db, userId, from, to, crops, { order = null, byC
   const addNeed = (crop_id, r, grams) => {
     if (r.cut?.includes(crop_id)) return
     const date = r.d, was = r.was ?? null, customer_id = r.customer_id
-    const k = `${crop_id}|${date}|${was}|${customer_id}`
-    need.set(k, { crop_id, date, was, grams: (need.get(k)?.grams ?? 0) + grams, ...(byCustomer ? { customer_id } : {}) })
+    const k = `${crop_id}|${date}|${was}|${customer_id}|${r.prediction?.product_id ?? ''}|${r.order_id ?? ''}`
+    need.set(k, { crop_id, date, was, grams: (need.get(k)?.grams ?? 0) + grams, ...(byCustomer ? { customer_id } : {}), ...(r.prediction ? { prediction: r.prediction } : {}), ...(r.order_id ? { order_id: r.order_id } : {}) })
   }
   const addCropGrams = (cid, r, grams) => {          // a mix crop is split into its component crops
     if (!crops.get(cid)?.is_mix) return addNeed(cid, r, grams)

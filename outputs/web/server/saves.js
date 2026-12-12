@@ -6,8 +6,11 @@ import { deliverOrder } from './automatic.js'
 import { leaveDrop } from './shops.js'
 import { closeUnusedBag, cropExists, discardTrays, harvestOf, harvestTrays, lockSowings, lossOf, lostOnOf, refreshStats, sowOne, sowingOf, sownOnOf, traysAccountedFor } from './grow.js'
 import { keyOf, once } from './once.js'
-import { todayIso } from './dates.js'
+import { addDays, todayIso } from './dates.js'
 import { undoMove } from './moveorder.js'
+import { captureSowing } from './planting-forecast/checks.js'
+import { forecastSettings, readPredictions } from './planting-forecast/store.js'
+import { loadSettings } from './settings.js'
 
 // The one-press saves: everything on the screen goes in one go or none of it does, so there is never half a batch to untangle.
 // Each takes the key the page made for it (once.js): sending it again answers "already saved", and POST /undo reverses exactly what it did.
@@ -30,7 +33,7 @@ router.post('/sow', async (req, res) => {
   const rows = list(b.rows, 'The list of sowings', 60).map((r) => ({
     cropId: id(r?.crop_id, 'crop'),
     expect: r.expect_sown == null ? null : int(r.expect_sown, 'Trays already sown', { min: 0, max: 1000000 }),
-    groups: list(r.groups, 'A sowing', 12).map((g) => ({ ...sowingOf(g ?? {}), label: text(g?.label, 'Group name', 80) ?? 'Usual' })),
+    groups: list(r.groups, 'A sowing', 13).map((g) => ({ ...sowingOf(g ?? {}), label: text(g?.label, 'Group name', 80) ?? 'Usual' })),
     trial: r.trial ? { title: text(r.trial.title, 'Trial name', 120) || 'Trial', variable: text(r.trial.variable, 'What you changed', 200) || 'Sowing' } : null,
   }))
   const key = keyOf(b.key)
@@ -44,6 +47,14 @@ router.post('/sow', async (req, res) => {
         [uid, r.cropId, sownOn])
       if (had.n !== r.expect) {
         throw new HttpError(409, `${had.name}: ${trayWord(had.n)} are written down for that day now, not the ${r.expect} this screen was showing (another phone, or an earlier try). Nothing was saved. Check the numbers and press again.`)
+      }
+    }
+    if (sownOn === todayIso()) {
+      const settings = await loadSettings(c, uid)
+      if (settings.forecast_enabled) {
+        const forecast = await forecastSettings(c, uid, settings)
+        const status = await readPredictions(c, uid, forecast, sownOn, sownOn, addDays(sownOn, 41))
+        await captureSowing(c, uid, sownOn, forecast, status, undefined, { lock: true })
       }
     }
     const done = [], trials = []

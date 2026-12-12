@@ -114,18 +114,19 @@ export function planHarvest({ cut, ahead = 0, moves = NO_MOVES, from, to, sowing
       const wants = needOn.get(`${crop_id}|${d}`) ?? [], done = cutOn.get(`${crop_id}|${d}`) ?? []
       // a sowing that was ready while you were closed is never written down by itself: it waits until you say what happened
       const open = (shelf.get(crop_id) ?? []).filter((s) => s.opens_on <= d && trays(s) > 0
+        && (!s.forecast_surplus || (wants.length && d <= s.final_on))
         && !(s.unattended_from && d >= s.unattended_from) && !(passed && s.held_from && d >= s.held_from))
       if (!open.length && !wants.length) continue
       const crop = crops.get(crop_id), g = crop?.g_per_tray ?? null
       const grams = total(wants, (n) => n.grams), already = total(done, (h) => h.trays), snipped = total(done, (h) => h.grams ?? 0)
       const needed = !grams ? 0 : g ? traysFor(grams, g) : null
       const settled = passed && done.length > 0
-      const due = open.filter((s) => s.final_on <= d && !(passed && done.some((h) => !h.automatic && h.planting_id === s.planting_id)))
+      const due = open.filter((s) => !s.forecast_surplus && s.final_on <= d && !(passed && done.some((h) => !h.automatic && h.planting_id === s.planting_id)))
       let want = settled || !g ? 0 : Math.max(0, grams - already * g - snipped)             // grams still to find today
       const toMeet = settled ? 0 : needed == null ? (passed ? 0 : Infinity) : g && want > 1e-6 ? traysFor(want, g) : 0
       const available = total(open, trays)
       // an order after today that trays of this sowing would still be good for
-      const wantedLater = (s) => needs.some((n) => { if (n.crop_id !== crop_id) return false; const on = dayOf(n); return on > d && on <= addDays(s.final_on, KEEP_LATE) })
+      const wantedLater = (s) => !s.forecast_surplus && needs.some((n) => { if (n.crop_id !== crop_id) return false; const on = dayOf(n); return on > d && on <= addDays(s.final_on, KEEP_LATE) })
       // deliveries moved from this harvest (or an earlier one) to a later day: keep what fresher trays will not be ready for in time
       const later = g ? moved.filter((n) => n.crop_id === crop_id && n.was_cut <= d && n.on > d && n.on <= addDays(d, KEEP_MOVED)) : []
       const dueTrays = total(due, trays)
@@ -196,7 +197,7 @@ export function planHarvest({ cut, ahead = 0, moves = NO_MOVES, from, to, sowing
 /** The trays on the shelf of every crop with days to harvest, each sowing with the days it can be cut, and the cutting days: one query. */
 export async function onTheShelf(db, userId, ids = null) {
   const { rows } = await db.query(
-    `select p.id as planting_id, p.crop_id, c.name as crop_name, p.sown_on::text as sown_on, (p.sown_on + g.days_to_harvest::int)::text as expected_harvest_on, p.auto_harvest, p.held_from::text as held_from,
+    `select p.id as planting_id, p.crop_id, c.name as crop_name, p.sown_on::text as sown_on, (p.sown_on + g.days_to_harvest::int)::text as expected_harvest_on, p.auto_harvest, p.forecast_surplus, p.held_from::text as held_from,
             (p.trays - coalesce(h.t, 0) - coalesce(x.t, 0))::int as left, coalesce(o.g, 0) as used, u.harvest_days, u.delivery_days
        from plantings p
        join crops c on c.id = p.crop_id
