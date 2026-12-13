@@ -4,12 +4,13 @@ import { created, crudTools, fields, read, references, request, simple, without,
 
 const group = 'products'
 const nullable = (field) => ({ oneOf: [field, { type: 'null' }] })
+const each = { ...number, description: 'Price of ONE item. For a total such as "£900 a week" use set_total_price.' }
 const definitions = {
   name: text(), description: text(), notes: text(), active: bool, only_for: nullable(name), shelved: nullable(bool),
   crops: list(object({ crop: name, grams: number }, ['crop', 'grams'])),
   packaging: list(object({ item_id: id, qty: number }, ['item_id', 'qty'])),
   default_price: nullable(number),
-  customer_prices: list(object({ customer: name, unit_price: number }, ['customer', 'unit_price'])),
+  customer_prices: list(object({ customer: name, unit_price: each }, ['customer', 'unit_price'])),
 }
 const productPath = async (a, ctx) => `/products/${await ctx.resolve.pick('product', a.product)}`
 async function productBody(a, ctx) {
@@ -51,7 +52,7 @@ export default [
     group, path: '/product-prices', names: ['list_product_prices', 'add_product_price', 'edit_product_price', 'delete_product_price'], label: 'product price',
     keywords: [['product price history', 'list dated product prices'], ['new dated product price', 'add price for a product'],
       ['change dated product price', 'edit product price record'], ['delete dated product price', 'remove a product price record']],
-    properties: { product: name, customer: nullable(name), unit_price: number, valid_from: date, valid_to: nullable(date), notes: text() },
+    properties: { product: name, customer: nullable(name), unit_price: each, valid_from: date, valid_to: nullable(date), notes: text() },
     required: ['product', 'unit_price'], filters: { product: name, customer: name },
     map: (a, ctx) => references(a, ctx, { product: 'product', customer: 'customer' }),
   }),
