@@ -55,7 +55,7 @@ At the top of `src/legal/parts.jsx`:
 1. Choose a host. Sign or accept its data processing agreement. Check where it stores data, that the database and backups are encrypted, and how long backups last.
 2. Stripe, Resend and OpenRouter publish data processing agreements that apply when you accept their terms. Save a copy of each, with the date. Check that each covers UK transfers. Check Stripe and Resend on the Data Privacy Framework list, including the UK extension.
 3. OpenRouter: keep prompt and chat logging **off**, turn on zero data retention for the whole account, and do not add plugins or web search (they fall outside zero retention).
-4. Decide which AI model providers and countries you accept. The code asks for zero retention and no data collection, but does **not** limit the country. The default models are from DeepSeek; the chat moves to an OpenAI model (GPT-6.1 Terra) when the 13 December change in the live folder is merged in. Limit providers (`provider.only` or `ignore`), then confirm the transfer safeguards for the ones left. Record that assessment (the "data protection test", often still called a transfer risk assessment).
+4. Decide which AI model providers and countries you accept. The code asks for zero retention and no data collection, but does **not** limit the country. The chat uses an OpenAI model (GPT-6.1 Terra); the other AI jobs use DeepSeek. Limit providers (`provider.only` or `ignore`), then confirm the transfer safeguards for the ones left. Record that assessment (the "data protection test", often still called a transfer risk assessment).
 5. Google sign-in, if used: put the privacy and terms addresses on the Google consent screen.
 
 **Data protection running jobs**
