@@ -1,0 +1,17 @@
+/* Plan and payments (Billing.jsx). */
+.billing { max-width: 960px; }
+.billing-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 14px; align-items: start; }
+.billing-say { margin-bottom: 14px; justify-content: space-between; flex-wrap: wrap; }
+.billing-price { color: var(--soft); font-weight: 650; }
+.billing-price b { font: 500 32px/1.1 var(--mono); letter-spacing: -.04em; color: var(--ink); margin-right: 4px; }
+.billing-go { display: flex; flex-wrap: wrap; gap: 10px; }
+.billing-go:empty { display: none; }
+
+.meter { display: grid; gap: 6px; }
+.meter p { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.meter p span { font-family: var(--mono); }
+.meter [role='progressbar'] { height: 10px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.meter i { display: block; height: 100%; border-radius: inherit; background: var(--forest); }
+.meter.near i { background: var(--harvest); }
+.meter.full i { background: var(--bad); }
+.meter.full p span { color: var(--bad); }

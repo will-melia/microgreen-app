@@ -4,7 +4,7 @@ import { authHeader, refreshOnce } from './auth.jsx'
 //   request   { message, chat_id, page, history: [{ role: 'user' | 'assistant', text }] }   (history = the last few turns)
 //   answer    newline-delimited JSON activity and reply events, or a stream of plain text (content-type text/plain: each chunk is appended as it arrives)
 //             or JSON { ok: true, reply } / { ok: false, error }
-//   402 with code 'tokens_required' means the balance is empty; 404 means the assistant is not switched on on this server.
+//   402 means the AI allowance is used up (code 'ai_limit'); 404 means the assistant is not switched on on this server.
 
 export class AgentError extends Error {
   constructor(message, kind = 'failed') { super(message); this.kind = kind }
@@ -34,7 +34,7 @@ export async function askAgent({ message, chatId, page, history }, { onText, onA
       for (const line of lines) {
         if (!line.trim()) continue
         const event = JSON.parse(line)
-        if (event.error) throw new AgentError(event.error)
+        if (event.error) throw new AgentError(event.error, event.code === 'ai_limit' ? 'tokens' : undefined)
         if (event.activity) onActivity?.(event.activity)
         if (typeof event.reply === 'string') return event.reply
       }
@@ -44,7 +44,7 @@ export async function askAgent({ message, chatId, page, history }, { onText, onA
   if (!r.ok || type.includes('json')) {
     const d = await r.json().catch(() => ({}))
     if (r.status === 404) throw new AgentError('The assistant is not switched on yet.', 'off')
-    if (r.status === 402) throw new AgentError(d.error || 'You are out of assistant tokens.', 'tokens')
+    if (r.status === 402) throw new AgentError(d.error || 'Your AI allowance is used up.', 'tokens')
     if (!r.ok || d.ok === false) throw new AgentError(d.error || 'Something went wrong. Try again.')
     onText?.(d.reply ?? '')
     return d.reply ?? ''

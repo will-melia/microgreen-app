@@ -27,8 +27,20 @@ async function deliverPast(c, userId) {
     // an order on a day you were closed, or the customer away, is only taken as delivered when you said to keep it
     `select o.id from orders o where o.user_id = $1 and o.status = 'confirmed' and o.auto_deliver and o.delivery_date < $2::date
         and (o.break_choice = 'keep' or not ${inBreak('o')}) order by o.id for update`, [userId, todayIso()])
-  for (const o of rows) await deliverOrder(c, userId, o.id)
-  return rows.length
+  let done = 0
+  for (const o of rows) {
+    // at the free trial's order limit the order simply waits: the page must still load (db/29_trial.sql)
+    await c.query('savepoint deliver')
+    try {
+      await deliverOrder(c, userId, o.id)
+      await c.query('release savepoint deliver')
+      done++
+    } catch (e) {
+      if (e.code !== 'MG403') throw e
+      await c.query('rollback to savepoint deliver')
+    }
+  }
+  return done
 }
 
 const MOST_COSTS_AT_ONCE = 300                                                    // keeps one page load quick; the rest follow on the next

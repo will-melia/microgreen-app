@@ -19,8 +19,31 @@ test('free: can sign in, onboard and see their plan, but not use the app', async
   assert.equal((await call(f, 'GET', '/api/auth/me')).status, 200)
   const b = await call(f, 'GET', '/api/billing')
   assert.equal(b.plan, 'free'); assert.equal(b.access, false); assert.equal(b.tokens, 0)
+  assert.equal(b.price_gbp, 19); assert.equal(b.can_manage, false); assert.equal(b.past_due, false)
+  assert.equal(b.checkout_available, false)                                                 // no Stripe in this file
+  assert.equal((await call(f, 'POST', '/api/billing/checkout', {})).code, 'payments_off')
+  assert.equal((await call(f, 'POST', '/api/billing/portal', {})).code, 'payments_off')
   assert.equal((await call(null, 'GET', '/api/billing')).status, 401)
-  assert.ok((await call(f, 'GET', '/api/billing/plans')).plans.paid.access)
+  const { plans } = await call(f, 'GET', '/api/billing/plans')
+  assert.ok(plans.paid.access); assert.equal(plans.paid.price, 19)
+})
+
+test('trial: a new account has the app and sees what it has used', async () => {
+  const u = await mkUser('trial', { plan: 'trial' })
+  const b = await call(u, 'GET', '/api/billing?refresh=1')
+  assert.equal(b.status, 200)
+  assert.equal(b.plan, 'trial'); assert.equal(b.via, 'trial'); assert.equal(b.access, true); assert.equal(b.paid_until, null); assert.equal(b.provider, null)
+  assert.equal(b.usage.trays.used, 0); assert.equal(b.usage.trays.limit, 150); assert.equal(b.usage.orders.limit, 50); assert.equal(b.usage.ai.period, 'week')
+})
+
+test('a failed renewal keeps access for seven days after the paid period', async () => {
+  const u = await mkUser('pastdue', { plan: 'free' })
+  const ago = (days) => pool.query("update subscriptions set plan='paid', status='past_due', paid_until = now() - $2 * interval '1 day' where user_id=$1", [u.id, days])
+  await ago(6)
+  const b = await call(u, 'GET', '/api/billing')
+  assert.equal(b.access, true); assert.equal(b.via, 'grace'); assert.equal(b.past_due, true)
+  await ago(8)
+  assert.equal((await call(u, 'GET', '/api/settings')).status, 402)
 })
 
 test('paid: full access until the paid period ends; cancelling keeps access to the end date', async () => {
@@ -34,7 +57,9 @@ test('paid: full access until the paid period ends; cancelling keeps access to t
   assert.equal((await call(u, 'GET', '/api/settings')).status, 402)                       // ended: back to free straight away
   await activatePaid(u.id)                                                                // no end date
   assert.equal((await call(u, 'GET', '/api/settings')).status, 200)
-  await setFree(u.id)
+  await pool.query("update subscriptions set provider='stripe' where user_id=$1", [u.id])
+  await setFree(u.id)                                                                     // by hand: Stripe must not undo it
+  assert.equal((await pool.query('select provider from subscriptions where user_id=$1', [u.id])).rows[0].provider, 'manual')
   assert.equal((await call(u, 'GET', '/api/settings')).status, 402)
 })
 

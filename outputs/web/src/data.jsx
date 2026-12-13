@@ -67,7 +67,7 @@ export async function write(path, { method = 'POST', body } = {}, refresh = []) 
   const r = await api(path, { method, body })
   if (!r.ok) throw new Error(r.error || 'Request failed.')
   if (method === 'DELETE') for (const key of store.keys()) if (key === path || key.startsWith(`${path}/`)) store.delete(key)   // it is gone: never ask for it again
-  if (refresh.length) invalidate(...refresh)
+  invalidate(...refresh, '/api/billing')
   return r
 }
 

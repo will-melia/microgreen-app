@@ -8,6 +8,7 @@ import { mondayOf, weeklyOutlook } from './outlook.js'
 import { customerSales, blockedDay, cancelledItem, covered, cropThrough, currentInputs, eligibleItem, evidencePack, onMovedDay, predictionKey, replacedByReal, sameDelivery } from './evidence.js'
 import { forecastRunning, markQueued, startForecast } from './progress.js'
 import { demandInstructions, modelName, predict } from './model.js'
+import { aiLeft } from '../ai.js'
 
 const RETRY_MS = 10 * 60_000
 
@@ -106,7 +107,9 @@ async function runForecast(db, uid, job, { manual = false, instructions, today =
       where user_id=$1 and as_of=$2 and evidence_hash=$3 and not failed order by id desc limit 1`, [uid, today, hash])).rows[0]
     if (cached) lines = cached.predictions
     else if (hasEvidence) {
-      try { lines = await predictor(pack, { model, onProgress }) } catch { failed = true }
+      // out of AI allowance: keep the last forecast rather than record a failed one
+      if (!(await aiLeft(uid))) return { state: 'unavailable' }
+      try { lines = await predictor(pack, { model, onProgress, userId: uid }) } catch { failed = true }
       job.update({ phase: 'checking' })
       // A holiday or undo can happen while the model is working. Do not publish
       // a superseded answer even briefly. Recheck with the latest committed inputs.

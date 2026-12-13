@@ -1,6 +1,7 @@
 // Shared test setup. Importing this file points the app at the *_test database (never the real one), migrates it, and gives
 // each test file users, signed tokens, an HTTP client against a real server, and `as(user)` to query as that user under
 // row-level security (exactly how the API does).
+import 'dotenv/config'
 import assert from 'node:assert/strict'
 
 process.env.NODE_ENV = 'test'
@@ -31,12 +32,12 @@ export async function teardown() {
   await pool.end()
 }
 
-/** A test user. Paid by default (so they can use the app); pass { plan: 'free' } for an account with no access. */
+/** A test user. Paid by default; { plan: 'free' } for one whose subscription has ended (no access), { plan: 'trial' } for a new one. */
 export async function mkUser(name = 'u', { plan = 'paid' } = {}) {
   const { rows: [u] } = await pool.query(
     "insert into users (email, display_name, role) values ($1,$2,'member') returning *", [`${tag}-${name}-${made.length}@example.test`, `Test ${name}`])
   made.push(u.id)
-  if (plan === 'paid') await pool.query("insert into subscriptions (user_id, plan, paid_until) values ($1,'paid',null)", [u.id])
+  if (plan !== 'trial') await pool.query('insert into subscriptions (user_id, plan, paid_until) values ($1,$2,null)', [u.id, plan])
   return { id: u.id, token: await signAccessToken(u) }
 }
 

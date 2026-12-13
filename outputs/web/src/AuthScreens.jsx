@@ -1,12 +1,20 @@
 import { useEffect, useState } from 'react'
 import { ProductArt } from './art/art.jsx'
 import { useAuth } from './auth.jsx'
+import { APP_NAME } from '../shared/app.js'
 import { Err } from './kit.jsx'
 
 const ERRORS = {
   not_invited: 'That Google account has not been invited. Ask an owner for an invitation.',
   oauth_denied: 'Google sign-in was cancelled.',
   oauth_disabled: 'Google sign-in is not set up.',
+}
+
+// Opens in a new tab, so nothing typed into the form (or the invitation link) is lost.
+const Doc = ({ to, children }) => <a href={`/legal/${to}`} target="_blank" rel="noopener">{children}</a>
+
+function Agree() {
+  return <p className="muted"><small>By creating an account you agree to our <Doc to="terms">Terms of use</Doc> and <Doc to="data-processing">Data processing agreement</Doc>. Our <Doc to="privacy">Privacy notice</Doc> explains how we use your information.</small></p>
 }
 
 function Field({ label, ...p }) {
@@ -44,7 +52,7 @@ export default function AuthScreens() {
 
   return (
     <main className="door"><div className="door-in">
-      <header><ProductArt size={72} /><h1>Microgreens</h1></header>
+      <header><ProductArt size={72} /><h1>{APP_NAME}</h1></header>
       <Err msg={msg?.err} />
       {msg?.ok && <p className="say" role="status">{msg.ok}</p>}
 
@@ -70,6 +78,7 @@ export default function AuthScreens() {
           <Field label="Email" name="email" type="email" autoComplete="username" required />
           <Field label="Mobile (optional, e.g. 07700 900123)" name="phone" type="tel" autoComplete="tel" />
           <PasswordField label="Password (12+ characters)" name="password" minLength={12} autoComplete="new-password" required />
+          <Agree />
           <button className="btn primary full" disabled={busy}>Create account</button>
           {cfg.google && <a className="btn full" href="/api/auth/oauth/google/start">Sign up with Google</a>}
           <button type="button" className="textlink" onClick={() => { setMode('signin'); setMsg(null) }}>Already have an account? Sign in</button>
@@ -92,6 +101,7 @@ export default function AuthScreens() {
           <Field label="Your name" name="name" maxLength={80} required autoComplete="name" />
           <Field label="Mobile (optional, e.g. 07700 900123)" name="phone" type="tel" autoComplete="tel" />
           <PasswordField label="Password (12+ characters)" name="password" minLength={12} autoComplete="new-password" required />
+          <Agree />
           <button className="btn primary full" disabled={busy}>Create account</button>
         </form>
       )}
@@ -106,6 +116,8 @@ export default function AuthScreens() {
           <button className="btn primary full" disabled={busy}>Set password</button>
         </form>
       )}
+
+      <footer className="links"><small><a href="/legal/terms">Terms</a></small><small><a href="/legal/privacy">Privacy</a></small></footer>
     </div></main>
   )
 }

@@ -1,0 +1,82 @@
+-- The free trial's limits, and the record of what AI use has cost. Idempotent.
+--
+-- A farm is "on trial" while it has no subscription row at all (server/entitlement.js). The limits are enforced here, so every
+-- way of writing a sowing or an order (a form, a bulk save, the assistant, the automatic delivery) meets the same rule.
+-- The numbers repeat shared/app.js; server/test/trial.test.js fails if they drift apart.
+-- These are account records: the app role (microgreen_app) has no access to them.
+
+create or replace function trial_max_trays() returns integer language sql immutable as $$ select 150 $$;
+create or replace function trial_max_orders() returns integer language sql immutable as $$ select 50 $$;
+create or replace function trial_free_history() returns integer language sql immutable as $$ select 50 $$;
+
+-- Orders that have used the trial: once each, at first delivery or invoice. Kept if the order is later deleted.
+create table if not exists trial_orders (
+  user_id     uuid not null references users(id) on delete cascade,
+  order_id    bigint not null,
+  history     boolean not null default false,    -- dated before sign-up: a farm bringing its records in
+  counted_at  timestamptz not null default now(),
+  primary key (user_id, order_id)
+);
+
+create table if not exists ai_usage (
+  id       bigserial primary key,
+  user_id  uuid not null references users(id) on delete cascade,
+  at       timestamptz not null default now(),
+  kind     text not null check (char_length(kind) <= 40),
+  usd      numeric(12,6) not null check (usd >= 0)     -- the estimate held while the call runs, then what it cost
+);
+create index if not exists ai_usage_user_idx on ai_usage (user_id, at);
+
+create or replace function on_trial(p_user uuid) returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from users u where u.id = p_user and u.role = 'member'
+                    and not exists (select 1 from subscriptions s where s.user_id = u.id))
+$$;
+
+create or replace function signed_up_on(p_user uuid) returns date language sql stable security definer set search_path = public as $$
+  select (created_at at time zone 'Europe/London')::date from users where id = p_user
+$$;
+
+-- Trays logged as sown since sign-up. Trays already growing when the farm joined (dated earlier) use nothing.
+create or replace function trial_trays_used(p_user uuid) returns integer language sql stable security definer set search_path = public as $$
+  select coalesce(sum(trays), 0)::int from plantings where user_id = p_user and sown_on >= signed_up_on(p_user)
+$$;
+
+create or replace function trial_check_trays() returns trigger language plpgsql security definer set search_path = public as $$
+declare used int; added int;
+begin
+  if not on_trial(new.user_id) or new.sown_on < signed_up_on(new.user_id) then return new; end if;
+  added := new.trays;
+  if tg_op = 'UPDATE' and old.sown_on >= signed_up_on(new.user_id) then added := new.trays - old.trays; end if;
+  if added <= 0 then return new; end if;                       -- putting a mistake right is always allowed
+  perform pg_advisory_xact_lock(hashtextextended(new.user_id::text, 729));
+  used := trial_trays_used(new.user_id);
+  if used > trial_max_trays() then
+    raise exception 'The free trial covers % trays and you have % left. Upgrade to carry on sowing.',
+      trial_max_trays(), greatest(0, trial_max_trays() - (used - added)) using errcode = 'MG403';
+  end if;
+  return new;
+end $$;
+drop trigger if exists trial_trays on plantings;
+create trigger trial_trays after insert or update of trays, sown_on on plantings for each row execute function trial_check_trays();
+
+create or replace function trial_check_order() returns trigger language plpgsql security definer set search_path = public as $$
+declare past boolean;
+begin
+  if not on_trial(new.user_id) then return new; end if;
+  -- live = invoiced, or delivered. Stock left with a shop is not a sale until it is billed.
+  if new.invoice_ref is null and not (new.status = 'delivered' and not new.shop_stock) then return new; end if;
+  if exists (select 1 from trial_orders where user_id = new.user_id and order_id = new.id) then return new; end if;
+  perform pg_advisory_xact_lock(hashtextextended(new.user_id::text, 730));
+  past := new.delivery_date < signed_up_on(new.user_id)
+    and (select count(*) from trial_orders where user_id = new.user_id and history) < trial_free_history();
+  if not past and (select count(*) from trial_orders where user_id = new.user_id and not history) >= trial_max_orders() then
+    raise exception 'The free trial covers % delivered or invoiced orders and you have used them all. Upgrade to carry on.',
+      trial_max_orders() using errcode = 'MG403';
+  end if;
+  insert into trial_orders (user_id, order_id, history) values (new.user_id, new.id, past) on conflict do nothing;
+  return new;
+end $$;
+drop trigger if exists trial_order on orders;
+create trigger trial_order after insert or update of status, invoice_ref on orders for each row execute function trial_check_order();
+
+revoke all on function on_trial(uuid), signed_up_on(uuid), trial_trays_used(uuid) from public;

@@ -10,7 +10,8 @@ import { NONE, addDays, fmt, fmtDay, fmtLong, gone, isoToday, midDay, money, mon
 import { forOrders } from './planned.js'
 import { askTheAssistant } from './agent.js'
 import { useAgentExamples } from './agentExamples.js'
-import farmLogo from './art/curriott-hill-farm.jpg'
+import logo from './art/logo-tree.jpg'
+import { APP_NAME } from '../shared/app.js'
 import './Home.css'
 
 // The front door: the assistant in the middle, then a bit of everything about this week. Every block is a way into the page that has the rest.
@@ -65,7 +66,8 @@ export default function Home() {
   return (
     <div className="home">
       <section className="home-top">
-        <img className="home-mark" src={farmLogo} alt="Curriott Hill Farm" draggable={false} />
+        <img className="home-mark" src={logo} alt="" draggable={false} />
+        <p className="home-name">{APP_NAME}</p>
         <h1>{greeting()}{name ? `, ${name}` : ''}</h1>
         <p className="muted">{fmtLong(today)}{me?.farm?.name ? ` · ${me.farm.name}` : ''}</p>
         <form className="home-ask" onSubmit={(e) => { e.preventDefault(); ask() }}>

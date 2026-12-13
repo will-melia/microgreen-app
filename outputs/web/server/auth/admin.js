@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { config } from '../config.js'
 import { pool, tx } from '../db.js'
+import { APP_NAME } from '../../shared/app.js'
 import { audit } from './audit.js'
 import { sendMail } from './mailer.js'
 import { noStore, requireRole } from './middleware.js'
@@ -39,7 +40,7 @@ adminRouter.post('/invites', async (req, res) => {
   const inviteUrl = await createInvite({ email, role, invitedBy: req.user.id })
   await audit('invite_created', { req, userId: req.user.id, meta: { role } })
   sendMail({
-    to: email, subject: 'You have been invited to the Microgreen App',
+    to: email, subject: `You have been invited to ${APP_NAME}`,
     text: `${req.user.display_name} invited you. Set up your account within 7 days:\n${inviteUrl}`,
   }).catch((e) => console.error('mail failed:', e.message))
   res.status(201).json({ ok: true, inviteUrl })        // returned too, so it can be shared by hand until email is wired up

@@ -2,7 +2,8 @@
 .home { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; max-width: 1180px; margin: 0 auto; }
 .home-top { display: grid; justify-items: center; text-align: center; gap: 6px; padding: clamp(14px, 5vh, 54px) 0 6px; }
 /* The tree occupies the top 78% of the original logo, above the lettering. */
-.home-mark { width: 100px; height: 79px; object-fit: cover; object-position: center top; mix-blend-mode: multiply; margin-bottom: 8px; user-select: none; -webkit-user-drag: none; }
+.home-mark { width: 100px; height: 106px; object-fit: contain; mix-blend-mode: multiply; user-select: none; -webkit-user-drag: none; }
+.home-name { font-family: Georgia, 'Times New Roman', serif; font-size: 22px; letter-spacing: .14em; text-transform: uppercase; margin-bottom: 8px; }
 .home-top h1 { font-size: clamp(28px, 3.4vw, 40px); letter-spacing: -.03em; }
 .home-ask { width: min(720px, 100%); margin-top: 18px; }
 .home-field { display: flex; align-items: flex-end; gap: 10px; padding: 12px 12px 12px 22px; background: #fff; border: 1.5px solid var(--line-2); border-radius: 28px; box-shadow: 0 6px 24px -10px rgb(48 54 47 / 22%); cursor: text; text-align: left; transition: border-color .12s, box-shadow .12s; }

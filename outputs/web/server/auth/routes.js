@@ -2,6 +2,8 @@ import { Router } from 'express'
 import { rateLimit } from 'express-rate-limit'
 import { config } from '../config.js'
 import { pool, tx } from '../db.js'
+import { APP_NAME } from '../../shared/app.js'
+import { cancelSubscriptionFor } from '../stripe.js'
 import { audit } from './audit.js'
 import { sendMail } from './mailer.js'
 import { noStore, requireAuth, sameOriginOnly } from './middleware.js'
@@ -147,7 +149,7 @@ router.post('/register', slowLimit, async (req, res) => {
   const hash = await hashPassword(password)                  // always hashed: same timing for new and existing emails
   const { rows: [existing] } = await pool.query('select 1 from users where lower(email)=$1', [email])
   if (existing) {
-    sendMail({ to: email, subject: 'Microgreen App sign-up', text: `Someone tried to register with this email, but it already has an account.\nSign in, or reset your password if you've forgotten it: ${config.appOrigin}/\n\nIf this wasn't you, ignore this email.` })
+    sendMail({ to: email, subject: `${APP_NAME} sign-up`, text: `Someone tried to register with this email, but it already has an account.\nSign in, or reset your password if you've forgotten it: ${config.appOrigin}/\n\nIf this wasn't you, ignore this email.` })
       .catch((e) => console.error('mail failed:', e.message))
   } else {
     const raw = newOpaqueToken()
@@ -159,7 +161,7 @@ router.post('/register', slowLimit, async (req, res) => {
         [email, name, ph || null, hash, hashToken(raw), config.verifyTtlSec])
     })
     await audit('registration_requested', { req })
-    sendMail({ to: email, subject: 'Confirm your Microgreen App account', text: `Hi ${name},\n\nConfirm your email to finish creating your account (link valid 24 hours):\n${config.appOrigin}/#verify=${raw}\n\nIf you didn't sign up, ignore this email.` })
+    sendMail({ to: email, subject: `Confirm your ${APP_NAME} account`, text: `Hi ${name},\n\nConfirm your email to finish creating your account (link valid 24 hours):\n${config.appOrigin}/#verify=${raw}\n\nIf you didn't sign up, ignore this email.` })
       .catch((e) => console.error('mail failed:', e.message))
   }
   res.status(202).json({ ok: true, message: 'Check your email to finish creating your account.' })
@@ -198,7 +200,7 @@ router.post('/password/forgot', slowLimit, async (req, res) => {
       await audit('password_reset_requested', { req, userId: u.id })
       // Token goes in the URL fragment: never sent to servers, proxies or Referer headers.
       sendMail({
-        to: u.email, subject: 'Reset your Microgreen App password',
+        to: u.email, subject: `Reset your ${APP_NAME} password`,
         text: `Use this link within 30 minutes to choose a new password:\n${config.appOrigin}/#reset=${raw}\n\nIf you didn't ask for this, ignore this email.`,
       }).catch((e) => console.error('mail failed:', e.message))
     }
@@ -283,6 +285,11 @@ router.delete('/me', requireAuth, loginLimit, async (req, res) => {
     const { rows: [{ n }] } = await pool.query("select count(*)::int n from users where role='owner' and status='active'")
     if (n <= 1) throw new HttpError(409, 'You are the only owner. Promote someone else first.')
   }
+  // stop any subscription first: once the account is gone nothing could find it to stop it
+  await cancelSubscriptionFor(u.id).catch((e) => {
+    console.error('account deletion: could not cancel the subscription:', e.message)
+    throw new HttpError(502, 'Your subscription could not be cancelled, so nothing was deleted. Try again in a moment.')
+  })
   await pool.query('delete from users where id=$1', [u.id])      // cascades to the farm profile and every table of this user's data
   await audit('account_deleted', { req, userId: u.id })
   clearRefreshCookie(res)

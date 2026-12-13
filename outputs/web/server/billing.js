@@ -1,18 +1,24 @@
 import { Router } from 'express'
+import { rateLimit } from 'express-rate-limit'
+import { config } from './config.js'
 import { pool } from './db.js'
 import { noStore, requireAuth } from './auth/middleware.js'
 import { entitlement } from './entitlement.js'
+import { hasAccepted } from './legal.js'
 import { PLANS, TOKEN_PACKS } from './plans.js'
+import { StripeError, checkoutAvailable, portalUrl, reconcile, startCheckout, stripeConfig, stripeReady } from './stripe.js'
+import { usageSummary } from './usage.js'
 import { HttpError } from './auth/validate.js'
+import { PRICE_GBP_MONTH } from '../shared/app.js'
 
-// Plans and tokens. Free = account only, paid = app access, tokens = credit for the AI agent.
-// Users can only READ their own plan and balance here. Changing them is done by the server (functions below) or an admin.
+// Plans and tokens. A new account is on the free trial, paid = a subscription, free = one that has ended. Tokens = AI credit.
+// Users cannot write their own plan or balance here: Stripe's events (stripe.js), the functions below or an admin do that.
 export const router = Router()
 router.use(noStore, requireAuth)
 
 export const tokenBalance = async (userId) => Number((await pool.query('select token_balance($1) as b', [userId])).rows[0].b)
 
-/** Put a user on the paid plan until a date (null = no end date). Call this from a payment webhook once one exists. */
+/** Put a user on the paid plan until a date (null = no end date): a grant by hand. Card payments go through stripe.js. */
 export async function activatePaid(userId, { until = null, provider = 'manual', externalRef = null, note = null } = {}) {
   await pool.query(
     `insert into subscriptions (user_id, plan, status, paid_until, provider, external_ref, note) values ($1,'paid','active',$2,$3,$4,$5)
@@ -20,11 +26,11 @@ export async function activatePaid(userId, { until = null, provider = 'manual', 
        external_ref=excluded.external_ref, note=excluded.note`, [userId, until, provider, externalRef, note])
 }
 
-/** Back to free (immediately). */
+/** Back to free (immediately). Marked 'manual', so an old Stripe payment cannot bring the access back. */
 export async function setFree(userId, note = null) {
   await pool.query(
     `insert into subscriptions (user_id, plan, status, paid_until, note) values ($1,'free','active',null,$2)
-     on conflict (user_id) do update set plan='free', status='active', paid_until=null, note=excluded.note`, [userId, note])
+     on conflict (user_id) do update set plan='free', status='active', paid_until=null, provider='manual', note=excluded.note`, [userId, note])
 }
 
 /** Add tokens (a purchase or a grant). Same `ref` twice is ignored, so a retried payment cannot credit twice. Returns the new balance. */
@@ -52,10 +58,73 @@ export async function spendTokens(userId, amount, ref, note = null) {
   return tokenBalance(userId)
 }
 
-router.get('/', async (req, res) => {
-  const e = await entitlement(req.auth.userId)
-  res.json({ ok: true, plan: e.plan, access: e.entitled, paid_until: e.paid_until, cancelling: e.cancelling, tokens: await tokenBalance(req.auth.userId) })
+// Each of these can ask Stripe something, so one account cannot hammer them.
+const stripeLimit = rateLimit({
+  windowMs: 60_000, limit: 40, standardHeaders: true, legacyHeaders: false,
+  keyGenerator: (req) => req.auth.userId,
+  skip: (req) => !config.rateLimit || (req.method === 'GET' && !req.query.refresh),
+  message: { ok: false, error: 'Too many tries. Wait a minute and try again.' },
 })
+
+/** Stripe's own words stay in the server log; the screen gets something a grower can act on. */
+async function withStripe(fn) {
+  try { return await fn() } catch (e) {
+    if (!(e instanceof StripeError)) throw e
+    console.error('stripe:', e.status, e.stripeCode, e.message)
+    throw new HttpError(502, 'We could not reach the payment company. Please try again in a minute.', 'stripe_unavailable')
+  }
+}
+
+async function account(userId) {
+  const { rows: [u] } = await pool.query("select id, email, role from users where id = $1 and status = 'active'", [userId])
+  if (!u) throw new HttpError(401, 'Invalid or expired token.')
+  return u
+}
+
+// ?refresh=1 asks Stripe first: the page uses it after Checkout or the portal, in case the event has not arrived yet.
+router.get('/', stripeLimit, async (req, res) => {
+  const { userId } = req.auth
+  if (req.query.refresh && stripeReady()) await reconcile(userId).catch((e) => console.error('billing refresh failed:', e.message))
+  const e = await entitlement(userId)
+  const { rows: [r] } = await pool.query(
+    `select s.provider, s.status, c.customer_id, c.paid_through from users u
+       left join subscriptions s on s.user_id = u.id
+       left join stripe_customers c on c.user_id = u.id and c.livemode = $2
+      where u.id = $1`, [userId, stripeConfig().livemode])
+  const provider = e.via === 'staff' ? null : r?.provider ?? null
+  res.json({
+    ok: true, plan: e.plan, via: e.via, access: e.entitled,
+    // the date paid for, without the day's leeway a renewing subscription is given (stripe.js)
+    paid_until: provider === 'stripe' && e.via === 'subscription' && r.paid_through ? r.paid_through : e.paid_until,
+    cancelling: e.cancelling, provider,
+    // still true once the seven days have run out: the card needs fixing, not a second subscription
+    past_due: e.past_due || (provider === 'stripe' && r.status === 'past_due'),
+    price_gbp: PRICE_GBP_MONTH,
+    checkout_available: checkoutAvailable(),
+    can_manage: stripeReady() && Boolean(r?.customer_id),
+    usage: await usageSummary(userId, e),
+    tokens: await tokenBalance(userId),
+  })
+})
+
+router.post('/checkout', stripeLimit, async (req, res) => {
+  const user = await account(req.auth.userId)
+  if (!checkoutAvailable()) throw new HttpError(503, 'Payments are not switched on yet.', 'payments_off')
+  if (user.role !== 'member') throw new HttpError(409, 'This account runs the app, so there is nothing to pay.', 'not_needed')
+  const { rows: [grant] } = await pool.query(
+    `select paid_until from subscriptions where user_id = $1 and provider <> 'stripe' and plan = 'paid'
+        and (paid_until > now() or (paid_until is null and status = 'active'))`, [user.id])
+  if (grant) throw new HttpError(409, 'Your access has already been set up, so there is nothing to pay now.', 'not_needed')
+  if (!(await hasAccepted(user.id))) throw new HttpError(409, 'Please accept the terms before you subscribe.', 'terms_required')
+  res.json({ ok: true, url: await withStripe(() => startCheckout(user)) })
+})
+
+router.post('/portal', stripeLimit, async (req, res) => {
+  const user = await account(req.auth.userId)
+  if (!stripeReady()) throw new HttpError(503, 'Payments are not switched on yet.', 'payments_off')
+  res.json({ ok: true, url: await withStripe(() => portalUrl(user.id)) })
+})
+
 router.get('/plans', (_req, res) => res.json({ ok: true, plans: PLANS, token_packs: TOKEN_PACKS }))
 router.get('/tokens', async (req, res) => {
   const { rows } = await pool.query(

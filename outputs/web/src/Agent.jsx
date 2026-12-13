@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useLocation } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import Icon from './art/icons.jsx'
 import './Agent.css'
 import { AgentError, askAgent } from './agent.js'
@@ -145,6 +145,7 @@ export default function Agent() {
                 {m.pending && m.activity && <span className="agent-activity">{m.activity}</span>}
                 {m.role === 'user' ? <p>{m.text}</p> : m.pending && !m.text ? <span className="agent-dots" role="status" aria-label="Thinking"><i /><i /><i /></span> : <Said text={m.text} live={m.pending} />}
                 {m.stopped && <small className="muted">Stopped.</small>}
+                {m.error === 'tokens' && <Link className="agent-again" to="/setup/billing">See plans</Link>}
                 {m.error && m.error !== 'off' && m.error !== 'tokens' && <button type="button" className="agent-again" onClick={() => again(m.id)}><Icon name="repeat" />Try again</button>}
               </div>
             ))}

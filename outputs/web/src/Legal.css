@@ -1,0 +1,28 @@
+/* The legal pages: one narrow column that reads well on a phone and prints cleanly. Also the accept screen's two extras. */
+.legal { max-width: 720px; margin: 0 auto; padding: 16px 16px 48px; overflow-wrap: anywhere; }
+.legal nav { display: flex; flex-wrap: wrap; gap: 4px 16px; padding-bottom: 12px; border-bottom: 1px solid var(--line); margin-bottom: 20px; }
+.legal nav a { padding: 8px 0; font-weight: 650; }
+.legal nav a[aria-current] { text-decoration-thickness: 3px; color: var(--ink); }
+.legal nav .legal-home { font-weight: 800; margin-right: auto; text-decoration: none; }
+.legal main, .legal section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.legal main { line-height: 1.6; font-size: 16px; }
+.legal section { margin-top: 14px; }
+.legal address { font-style: normal; background: var(--card); border: 1px solid var(--line); border-radius: var(--r2); padding: 12px 14px; }
+.legal ul { list-style: disc; padding-left: 22px; display: grid; gap: 6px; }
+.legal dl { border-top: 1px solid var(--line); }
+.legal dl > div { padding: 9px 0; border-bottom: 1px solid var(--line); }
+.legal dt { font-weight: 750; }
+.legal .legal-list { list-style: none; padding: 0; gap: 14px; }
+.legal .legal-list a { display: block; font-weight: 750; }
+
+.legal-gate-links { list-style: disc; padding-left: 22px; display: grid; gap: 10px; font-weight: 700; }
+.legal-tick { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
+.legal-tick input { width: 22px; height: 22px; flex: none; margin: 0; accent-color: var(--forest); }
+
+@media print {
+  .legal { max-width: none; padding: 0; }
+  .legal main { display: block; font-size: 11pt; }
+  .legal main > *, .legal section > * { margin-bottom: 8px; }
+  .legal h2 { break-after: avoid; }
+  .legal dl > div, .legal li, .legal address { break-inside: avoid; }
+}

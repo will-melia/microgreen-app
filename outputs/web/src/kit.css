@@ -340,3 +340,6 @@ input[type=number] { appearance: textfield; -moz-appearance: textfield; } input[
 @media (max-width: 390px) { .break-dates { grid-template-columns: minmax(0, 1fr); } }
 
 .block { display: block; }
+
+/* trial and payment notices (PlanBanner.jsx) */
+.plan-banner { margin-bottom: 14px; }

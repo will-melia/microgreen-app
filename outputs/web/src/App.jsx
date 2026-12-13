@@ -2,6 +2,9 @@ import { useEffect, useMemo, useState } from 'react'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import Icon from './art/icons.jsx'
 import Adding from './Adding.jsx'
+import Billing from './Billing.jsx'
+import PlanBanner, { BILLING } from './PlanBanner.jsx'
+import { LegalPages, TermsGate } from './Legal.jsx'
 import Agent from './Agent.jsx'
 import Costs from './Costs.jsx'
 import Crops from './Crops.jsx'
@@ -25,7 +28,7 @@ import Today from './Today.jsx'
 import Trays, { ToSow } from './Trays.jsx'
 import Trials from './Trials.jsx'
 import { Add } from './nav.jsx'
-import { keys, preloadAll, useForecastUpdates, useResource } from './data.jsx'
+import { keys, load, preloadAll, useForecastUpdates, useResource } from './data.jsx'
 import { Messages, Sheet } from './kit.jsx'
 import { setCurrency } from './lib.js'
 
@@ -51,6 +54,7 @@ function Shell({ user, signOut, reloadUser }) {
   useEffect(() => { if (me && !me.farm && pathname === '/') navigate('/setup', { replace: true }) }, [me, pathname, navigate])
   useEffect(() => { preloadAll() }, [])
   useEffect(() => { window.scrollTo(0, 0) }, [pathname])
+  useEffect(() => { load(BILLING) }, [pathname])                    // the trial counters, as they are now
   const on = (to) => (to === '/' ? pathname === '/' : pathname.startsWith(to))
 
   return (
@@ -64,6 +68,7 @@ function Shell({ user, signOut, reloadUser }) {
           <NavLink to="/setup" className={on('/setup') ? 'on' : ''}><Icon name="setup" />Setup</NavLink>
         </nav>
         <main className="page">
+          <PlanBanner />
           <ErrorBoundary key={pathname}>
             <Routes>
               <Route path="/" element={<Home />} />
@@ -89,6 +94,7 @@ function Shell({ user, signOut, reloadUser }) {
               <Route path="/money/costs" element={<Costs />} />
               <Route path="/setup" element={<Setup user={user} signOut={signOut} reloadUser={reloadUser} />} />
               <Route path="/memory" element={<Memory />} />
+              <Route path="/setup/billing" element={<Billing signOut={signOut} />} />
               <Route path="/:old" element={<Old />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
@@ -119,6 +125,16 @@ function Old() {
   return <Navigate to={OLD[`/${old}`] ?? '/'} replace />
 }
 
+/** A subscription that has ended leaves billing and the data download; the rest waits until it is paid. */
+function Plan({ signOut, children }) {
+  const { data, loading } = useResource(BILLING)
+  if (loading) return <div className="door" role="status" aria-label="Loading" />
+  if (data && data.access === false) return <main className="page"><Billing signOut={signOut} /></main>
+  return children
+}
+
 export default function App() {
-  return <Gate>{(ctx) => <TestClock><Shell {...ctx} /></TestClock>}</Gate>
+  const { pathname } = useLocation()
+  if (pathname === '/legal' || pathname.startsWith('/legal/')) return <LegalPages />          // readable without signing in
+  return <Gate>{(ctx) => <TermsGate><Plan signOut={ctx.signOut}><TestClock><Shell {...ctx} /></TestClock></Plan></TermsGate>}</Gate>
 }

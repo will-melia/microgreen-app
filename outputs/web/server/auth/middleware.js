@@ -24,7 +24,7 @@ export async function requireAuth(req, _res, next) {
 export const scoped = [requireAuth, async (req, _res, next) => {
   const e = await entitlement(req.auth.userId)
   if (!e.active) throw new HttpError(401, 'Invalid or expired token.')
-  if (!e.entitled) throw new HttpError(402, 'A paid plan is needed to use the app.', 'plan_required')
+  if (!e.entitled) throw new HttpError(402, 'Your subscription has ended. Subscribe to carry on.', 'plan_required')
   req.db = userDb(req.auth.userId)
   next()
 }]
@@ -103,6 +103,7 @@ function dbProblem(err) {
 
 export function errorHandler(err, req, res, _next) {
   if (err instanceof HttpError) return res.status(err.status).json({ ok: false, error: err.message, code: err.code })
+  if (err.code === 'MG403') return res.status(402).json({ ok: false, error: err.message, code: 'trial_limit' })   // db/29_trial.sql
   const db = typeof err.code === 'string' && /^(22|23|42501)/.test(err.code) ? dbProblem(err) : null
   if (db) return res.status(db[0]).json({ ok: false, error: db[1] })
   if (err.type === 'entity.parse.failed' || err.type === 'entity.too.large') {

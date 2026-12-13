@@ -5,6 +5,8 @@
 //
 // The weekly marker is one ledger row per completed run: kind 'tidy_run', actor 'tidy', after = { date, moves, skipped, announced }.
 // (It has no before/after page, so undoChange refuses it; lists of changes for people should leave that kind out.)
+import { reserveAi, settleAi } from '../../ai.js'
+import { APP_NAME } from '../../../shared/app.js'
 import {
   MemoryError, archivePage, joinFolders, listFolder, listIndex, moveFolder, movePage, normalisePath, promptParts, readPage, usageStats, writePage,
 } from './store.js'
@@ -308,18 +310,19 @@ export async function takeTidyNotice(db) {
 // ---------- the model ----------
 
 /** One plain (not streamed) OpenRouter call that must answer in JSON; returns the text. Throws an Error with a plain message on any failure. */
-export async function openRouterJson({ key, model, messages, signal } = {}) {
+export async function openRouterJson({ key, model, messages, signal, userId } = {}) {
   if (!key) throw new Error('No OpenRouter key.')
   const timeout = AbortSignal.timeout(60_000)
+  const held = userId ? await reserveAi(userId, 'tidy') : null
   let res
   try {
     res = await fetch(process.env.OPENROUTER_URL || 'https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${key}`, 'x-title': 'Microgreen app' },
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${key}`, 'x-title': APP_NAME },
       body: JSON.stringify({
         model: model || process.env.AGENT_TIDY_MODEL || process.env.AGENT_MODEL || 'deepseek/deepseek-v4.1-flash',
         stream: false, max_tokens: 4000, messages, response_format: { type: 'json_object' },
-        reasoning: { exclude: true },
+        reasoning: { exclude: true }, usage: { include: true },
         // no training on the farm's words, and only providers that keep nothing
         provider: { zdr: true, data_collection: 'deny', require_parameters: true },
       }),
@@ -328,6 +331,7 @@ export async function openRouterJson({ key, model, messages, signal } = {}) {
     throw new Error(timeout.aborted ? 'The tidy-up model took too long.' : `Could not reach OpenRouter: ${e.message}`)
   }
   const data = await res.json().catch(() => ({}))
+  if (held) await settleAi(held, res.ok ? data?.usage?.cost : 0)
   if (!res.ok) throw new Error(`OpenRouter said ${res.status}: ${data?.error?.message ?? 'no reason given'}`)
   const text = data?.choices?.[0]?.message?.content
   if (typeof text !== 'string' || !text.trim()) throw new Error('OpenRouter sent back no text.')
@@ -350,7 +354,7 @@ export function startTidyInBackground(db, { today, key, callModel, cooldownMs = 
   const uid = db.userId
   if (running.has(uid)) return Promise.resolve()
   if ((coolingUntil.get(uid) ?? 0) > Date.now()) return Promise.resolve()
-  const model = callModel ?? (key ? (messages) => openRouterJson({ key, messages }) : null)
+  const model = callModel ?? (key ? (messages) => openRouterJson({ key, messages, userId: uid }) : null)
   if (!model) return Promise.resolve()
   running.add(uid)                                           // taken before anything is awaited, so two chats cannot both start it
   return (async () => {

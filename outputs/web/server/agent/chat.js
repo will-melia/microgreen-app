@@ -4,6 +4,8 @@ import { rateLimit } from 'express-rate-limit'
 import { config } from '../config.js'
 import { noStore, scoped } from '../auth/middleware.js'
 import { HttpError } from '../auth/validate.js'
+import { reserveAi, settleAi } from '../ai.js'
+import { APP_NAME } from '../../shared/app.js'
 import { forecastStatus, forecastUpdating } from '../planting-forecast/progress.js'
 import { settledForecast } from './forecast.js'
 import { todayIso } from '../dates.js'
@@ -112,7 +114,7 @@ async function round(body, { key, signal }) {
   try {
     up = await fetch(process.env.OPENROUTER_URL || 'https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST', signal,
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${key}`, 'x-title': 'Microgreen app' },
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${key}`, 'x-title': APP_NAME },
       body: JSON.stringify(body),
     })
   } catch (e) {
@@ -260,6 +262,11 @@ router.post('/agent/chat', limit, async (req, res) => {
   for (let n = 1; ; n++) {
     const last = n >= MAX_ROUNDS || spent >= MONEY_LIMIT
     const began = Date.now()
+    let held
+    try { held = await reserveAi(uid, 'chat') } catch (e) {
+      if (!(e instanceof HttpError) || !receipts.size) throw e
+      return interrupted(e.status, e.message)
+    }
     const r = await round({
       model: MODEL, stream: true, max_tokens: MAX_REPLY, messages,
       tools: toolbox.metaDefinitions, tool_choice: last ? 'none' : 'auto',
@@ -269,6 +276,8 @@ router.post('/agent/chat', limit, async (req, res) => {
       ...(chat ? { session_id: chat } : {}),
     }, { key, signal: AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, remaining))]) })
     remaining -= Date.now() - began
+    // refused by the service: nothing charged. Cut off part way: the estimate stands.
+    await settleAi(held, r.error ? 0 : r.cost || undefined)
     if (r.aborted) {
       if (ctl.signal.aborted) return
       return interrupted(504, 'That took too long. Check any changes requested before you try again.')
@@ -330,5 +339,5 @@ router.post('/agent/chat', limit, async (req, res) => {
 router.use('/agent/chat', (error, req, res, next) => {
   if (!res.headersSent) return next(error)
   if (!(error instanceof HttpError)) console.error('agent chat:', error.message)
-  if (!res.destroyed) res.end(JSON.stringify({ error: error instanceof HttpError ? error.message : 'The chat stopped. Check any changes before trying again.' }) + '\n')
+  if (!res.destroyed) res.end(JSON.stringify({ error: error instanceof HttpError ? error.message : 'The chat stopped. Check any changes before trying again.', code: error instanceof HttpError ? error.code : undefined }) + '\n')
 })

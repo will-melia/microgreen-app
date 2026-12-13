@@ -11,10 +11,13 @@ const exclusions = {
   '/api/admin': 'Account administration',
   '/api/billing': 'Plans and tokens',
   '/api/test-clock': 'Testing account only',
+  '/api/stripe': 'Events from Stripe',
+  '/api/legal': 'A person accepting the terms themselves',
+  '/api/export': 'A file for the owner’s own computer',
   '/api/agent': 'Chat and memory UI transport',
   '/api/onboarding/logo': 'A picture picked from the owner’s own computer',
 }
-const mounts = ['/api', '/api/onboarding', '/api/auth', '/api/auth/oauth', '/api/admin', '/api/billing', '/api/test-clock']
+const mounts = ['/api', '/api/onboarding', '/api/auth', '/api/auth/oauth', '/api/admin', '/api/billing', '/api/test-clock', '/api/stripe', '/api/legal', '/api/export']
 const normalize = (route) => route.replace(/:[\w]+/g, ':param').replace(/\/$/, '')
 const excluded = (route) => Object.keys(exclusions).some((path) => route === path || route.startsWith(`${path}/`))
 

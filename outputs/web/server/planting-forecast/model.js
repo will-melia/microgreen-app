@@ -1,3 +1,5 @@
+import { reserveAi, settleAi } from '../ai.js'
+import { APP_NAME } from '../../shared/app.js'
 import { goneQuiet } from './cadence.js'
 import { mondayOf, orderLikelihood } from './outlook.js'
 import { addDays, daysApart } from '../dates.js'
@@ -51,7 +53,7 @@ export function packFor(pack, customer) {
 }
 
 const AT_ONCE = 6
-export async function predict(pack, { model = modelName(), signal, onProgress } = {}) {
+export async function predict(pack, { model = modelName(), signal, onProgress, userId } = {}) {
   // nothing to work out for someone whose standing order is all they take
   const waiting = pack.customers.filter((c) => !(c.order_pattern === 'standing' && c.standing?.length) && c.history.some((row) => row[3] > 0))
   const lines = [], failed = []
@@ -64,7 +66,7 @@ export async function predict(pack, { model = modelName(), signal, onProgress } 
       const one = packFor(pack, customer)
       try {
         // a model that thinks too long never reaches its answer, so the second try asks it to answer straight away
-        lines.push(...await askModel(one, { model, signal }).catch(() => askModel(one, { model, signal, think: false })))
+        lines.push(...await askModel(one, { model, signal, userId }).catch(() => askModel(one, { model, signal, userId, think: false })))
       } catch (error) {
         failed.push(customer.id)
         console.error(`planting forecast: customer ${customer.id}:`, error.message)
@@ -79,22 +81,28 @@ export async function predict(pack, { model = modelName(), signal, onProgress } 
   return lines.sort((a, b) => a.delivery_date.localeCompare(b.delivery_date) || a.customer_id - b.customer_id || a.product_id - b.product_id)
 }
 
-async function askModel(pack, { model, signal, think = true }) {
+async function askModel(pack, { model, signal, think = true, userId }) {
   const key = process.env.OPENROUTER_API_KEY
   if (!key) throw new Error('Forecast model is unavailable.')
+  const held = userId ? await reserveAi(userId, 'forecast') : null
   const response = await fetch(process.env.OPENROUTER_URL || 'https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
     signal: signal ?? AbortSignal.timeout(180_000),
-    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key, 'x-title': 'Microgreen app' },
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key, 'x-title': APP_NAME },
     body: JSON.stringify({
-      model, max_tokens: 20000, temperature: 0.1,
+      model, max_tokens: 20000, temperature: 0.1, usage: { include: true },
       messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: JSON.stringify(pack) }],
       reasoning: think ? { effort: 'low', exclude: true } : { enabled: false },
       provider: { zdr: true, data_collection: 'deny', require_parameters: true },
     }),
   })
-  if (!response.ok) throw new Error('Forecast model returned HTTP ' + response.status)
-  const answer = (await response.json()).choices?.[0]
+  if (!response.ok) {
+    if (held) await settleAi(held, 0)
+    throw new Error('Forecast model returned HTTP ' + response.status)
+  }
+  const data = await response.json()
+  if (held) await settleAi(held, data.usage?.cost)
+  const answer = data.choices?.[0]
   if (answer?.finish_reason === 'length' || typeof answer?.message?.content !== 'string') throw new Error('Incomplete forecast model response.')
   const parsed = JSON.parse(answer.message.content.trim().replace(/^```(?:json)?\s*|\s*```$/gi, ''))
   return validatePredictions(pack, parsed.predictions)

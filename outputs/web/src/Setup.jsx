@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import Icon from './art/icons.jsx'
 import { shortName } from './art/art.jsx'
 import MoveDay from './MoveDay.jsx'
@@ -23,6 +23,7 @@ export default function Setup({ user, signOut, reloadUser }) {
       <Head title={fresh ? 'Welcome' : 'Setup'} sub={fresh ? 'Your farm’s details and logo go on invoices. Fill these in and you are ready.' : null}><span className="muted">{user?.email}</span><Btn icon="signout" onClick={signOut}>Sign out</Btn></Head>
       <div className="setup">
         <Farm farm={me.farm} />
+        <Panel title="Your plan" icon="paid"><p className="muted">Your free trial or subscription, what you have used, and a download of your data.</p><p><Link className="textlink" to="/setup/billing">Plan and payments</Link></p></Panel>
         {!fresh && <Days s={s} />}
         {!fresh && <ForecastSettings s={s} />}
         {!fresh && <Panel title="Time off" icon="calendar"><p className="muted">A holiday or any days closed. Standing orders skip those days and carry on afterwards. For one customer going away, open them under Customers.</p><BreakList /></Panel>}

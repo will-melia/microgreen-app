@@ -1,12 +1,18 @@
-// What each plan is, for the pricing screen. Prices are deliberately null: set your own here when you decide them (the
-// front end shows "price not set" for null). Nothing here charges anyone; payment is not wired up yet (see billing.js).
+// What each plan is, for the pricing screen. The price and the trial's limits come from shared/app.js. Nothing here charges
+// anyone: the amount Stripe takes is the price in STRIPE_PRICE_ID (scripts/stripe_setup.js makes it from the same number).
+import { PRICE_GBP_MONTH, TRIAL } from '../shared/app.js'
+
 export const PLANS = {
+  trial: {
+    name: 'Free trial', access: true, price: 0, currency: 'GBP', interval: null,
+    description: `The whole app until you have sown ${TRIAL.trays} trays or made ${TRIAL.orders} live orders. No time limit and no card.`,
+  },
   free: {
-    name: 'Free', access: false, price: null, interval: null,
-    description: 'Create an account and your farm profile. No access to the app.',
+    name: 'Ended', access: false, price: null, currency: 'GBP', interval: null,
+    description: 'A subscription that has ended. You can still sign in, subscribe again and download your data.',
   },
   paid: {
-    name: 'Paid', access: true, price: null, interval: 'month',
+    name: 'Paid', access: true, price: PRICE_GBP_MONTH, currency: 'GBP', interval: 'month',
     description: 'Full access to the app: growing, costs, customers, orders, profit, forecast and reminders.',
   },
 }
