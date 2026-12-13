@@ -9,26 +9,26 @@ import { Panel, Stat } from './kit.jsx'
 import { NONE, addDays, fmt, fmtDay, fmtLong, gone, isoToday, midDay, money, money0, plural, sum, toLeave } from './lib.js'
 import { forOrders } from './planned.js'
 import { askTheAssistant } from './agent.js'
+import { useAgentExamples } from './agentExamples.js'
+import farmLogo from './art/curriott-hill-farm.jpg'
 import './Home.css'
 
 // The front door: the assistant in the middle, then a bit of everything about this week. Every block is a way into the page that has the rest.
 
-const ASKS = [
-  ['deliver', 'What is being delivered this week?'], ['harvest', 'What do I need to cut today?'],
-  ['paid', 'Who has not paid me yet?'], ['sow', 'What should I sow this week?'], ['chart', 'How did we do last week?'],
-]
 const greeting = () => { const h = new Date().getHours(); return h < 5 ? 'Up late' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening' }
 
 export default function Home() {
   const today = isoToday()
   const me = useResource(keys.me).data
-  const orders = useResource(keys.orders).data?.orders ?? NONE
+  const orderFeed = useResource(keys.orders)
+  const orders = orderFeed.data?.orders ?? NONE
   const cutDays = useResource(keys.harvestPlan).data?.days ?? NONE
   const sales = useResource(keys.salesCustomers).data?.rows ?? NONE
   const weeks = useResource(keys.profitWeeks).data?.weeks ?? NONE
   const plan = useSowPlan(), shelf = useShelf(), owed = useOwed()
   const [text, setText] = useState('')
   const box = useRef(null)
+  const { hints, placeholder } = useAgentExamples(true, text)
 
   const name = (me?.me?.displayName ?? '').trim().split(/\s+/)[0]
   const days = [0, 1, 2, 3, 4, 5, 6].map((n) => addDays(today, n))
@@ -38,7 +38,8 @@ export default function Home() {
   const cuts = (d) => sum((cutDays.find((x) => x.date === d)?.items ?? NONE), (i) => forOrders(i) || (i.part_g > 0 ? 1 : 0))
   const sows = (d) => sum(plan.rows.filter((r) => r.day === d), (r) => r.trays)
 
-  const toGo = live.filter((o) => !gone(o) && o.delivery_date <= end)
+  const confirmed = live.filter((o) => o.status === 'confirmed' && !o.is_estimate && o.delivery_date >= today && o.delivery_date <= end)
+  const deliveryDays = new Set(confirmed.map((o) => o.delivery_date)).size
   const next = live.filter((o) => !gone(o) && o.delivery_date >= today).sort((a, b) => a.delivery_date.localeCompare(b.delivery_date) || a.customer_name.localeCompare(b.customer_name))
   const week = sales.filter((r) => r.week_start > addDays(today, -7) && r.week_start <= today)
   const lastWeek = sales.filter((r) => r.week_start > addDays(today, -14) && r.week_start <= addDays(today, -7))
@@ -64,18 +65,18 @@ export default function Home() {
   return (
     <div className="home">
       <section className="home-top">
-        <span className="home-mark"><Icon name="spark" /></span>
+        <img className="home-mark" src={farmLogo} alt="Curriott Hill Farm" draggable={false} />
         <h1>{greeting()}{name ? `, ${name}` : ''}</h1>
         <p className="muted">{fmtLong(today)}{me?.farm?.name ? ` · ${me.farm.name}` : ''}</p>
         <form className="home-ask" onSubmit={(e) => { e.preventDefault(); ask() }}>
           <div className="home-field" onMouseDown={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); box.current?.focus() } }}>
-            <textarea ref={box} rows={1} value={text} maxLength={4000} aria-label="Ask the assistant" placeholder="What can I help with?"
+            <textarea ref={box} rows={1} value={text} maxLength={4000} aria-label="Ask the assistant" placeholder={placeholder}
               onChange={(e) => { setText(e.target.value); grow() }}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); ask(); requestAnimationFrame(grow) } }} />
             <button type="submit" className="agent-go" disabled={!text.trim()} aria-label="Ask"><Icon name="send" /></button>
           </div>
         </form>
-        <div className="home-asks">{ASKS.map(([icon, q]) => <button key={q} type="button" onClick={() => ask(q)}><Icon name={icon} />{q}</button>)}</div>
+        <div className="home-asks">{hints.map(h => <button key={h.topic} type="button" title={h.question} onClick={() => ask(h.question)}><Icon name={h.icon} />{h.text}</button>)}</div>
       </section>
 
       <section className="home-week" aria-label="This week">
@@ -95,7 +96,8 @@ export default function Home() {
 
       <div className="stats home-stats">
         <Stat label="Sold this week" value={money0(sold)} sub={before > 0 ? `${money0(before)} last week` : null} tone="money" />
-        <Stat label="Still to deliver" value={toGo.length} sub={toGo.length ? `by ${fmt(end, { weekday: 'long' })}` : 'all done'} tone="deliver" />
+        <Stat label="Confirmed orders" value={orderFeed.data ? confirmed.length : '—'}
+          sub={orderFeed.error ? 'Orders unavailable' : deliveryDays ? `Next 7 days · ${plural(deliveryDays, 'delivery day')}` : 'Next 7 days'} tone="deliver" />
         <Stat label="Trays growing" value={Math.round(sum(shelf.rows, (r) => r.trays_remaining))} sub={ready.length ? `${plural(ready.length, 'batch', 'batches')} ready by ${fmt(end, { weekday: 'short' })}` : null} tone="sow" />
         <Stat label="Owed to you" value={money0(sum(owed, (o) => o.owed))} sub={late.length ? `${money0(sum(late, (o) => o.owed))} late` : 'nobody late'} tone="harvest" />
       </div>

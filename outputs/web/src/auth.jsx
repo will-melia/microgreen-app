@@ -14,7 +14,7 @@ async function post(path, body) {
 }
 
 /** The session's new token, null when signed out, or undefined when the server could not be reached (which says nothing about being signed in). */
-function refreshOnce() {
+export function refreshOnce() {
   refreshing ??= post('/refresh').catch(() => ({ status: 0 })).then(({ status, data }) => {
     if (status === 0 || status === 429 || status >= 500 || data?.retry) return undefined
     accessToken = data.ok ? data.accessToken : null

@@ -18,7 +18,7 @@
 .agent-hello h2 { font-size: 24px; letter-spacing: -.02em; }
 .agent-hello p { max-width: 34ch; }
 .agent-hints { display: grid; gap: 8px; width: 100%; margin-top: 8px; }
-.agent-hints button { padding: 11px 15px; border: 1px solid var(--line); border-radius: 14px; font-weight: 600; color: var(--soft); background: #fff; text-align: left; } .agent-hints button:hover { border-color: var(--sage); background: var(--acid-2); color: var(--ink); }
+.agent-hints button { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 11px 15px; border: 1px solid var(--line); border-radius: 14px; font-weight: 600; color: var(--soft); background: #fff; text-align: left; } .agent-hints button:hover { border-color: var(--sage); background: var(--acid-2); color: var(--ink); }
 
 .agent-msg { overflow-wrap: anywhere; animation: up .14s ease-out; }
 .agent-msg.user { justify-self: end; max-width: 88%; padding: 9px 15px; background: #f0eee6; border-radius: 18px; }
@@ -37,7 +37,7 @@
 .agent-field { display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 16px; border: 1.5px solid var(--line-2); border-radius: 24px; background: #fff; box-shadow: 0 2px 10px -4px rgb(48 54 47 / 14%); cursor: text; transition: border-color .12s, box-shadow .12s; }
 .agent-field:focus-within { border-color: var(--sage); box-shadow: 0 4px 18px -6px rgb(48 54 47 / 24%); }
 .agent-field textarea, .agent-field textarea:focus { flex: 1; width: auto; min-width: 0; min-height: 0; resize: none; border: 0; outline: 0; box-shadow: none; border-radius: 0; background: none; padding: 8px 0; line-height: 1.45; font-size: 16px; max-height: 180px; }
-.agent-field textarea::placeholder { color: #8b9387; }
+.agent-field textarea::placeholder { white-space: nowrap; text-overflow: ellipsis; color: #8b9387; }
 .agent-go { width: 38px; height: 38px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--forest); color: #fff; } .agent-go .i { width: 19px; height: 19px; } .agent-go:hover:not(:disabled) { background: var(--deep); } .agent-go:disabled { background: #d9d6ca; opacity: 1; } .agent-go.stop { background: var(--ink); }
 
 @media (max-width: 760px) {
@@ -46,3 +46,19 @@
   .agent-hello { padding-top: 6vh; }
 }
 @media (prefers-reduced-motion: reduce) { .agent-bubble, .agent-card { transition: none; animation: none; } }
+
+.agent-activity {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--acid-2);
+  color: var(--forest);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.agent-reset { display: inline-flex; gap: 5px; align-items: center; padding: 0 7px; min-height: 40px; font-size: 13px; font-weight: 700; color: var(--forest); border-radius: 10px; }
+.agent-reset:hover { background: var(--acid-2); }
+.agent-reset .i { width: 16px; height: 16px; }

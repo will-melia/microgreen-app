@@ -75,12 +75,12 @@ export const TOOLS = [
     sort: { type: 'string', enum: ['name', 'total_sold', 'owed', 'last_delivery'] },
   }),
   T('get_trays', 'What is growing, as on the Growing page: each batch with trays left, sowing day, cutting window and week colour tag, and the cuts planned for it in the next 14 days. include_finished adds batches finished in the last 4 weeks.', { crop: { type: 'string' }, include_finished: { type: 'boolean' } }),
-  T('get_grow_history', 'Harvests, losses and yields, as on the History page. Default: the last 8 weeks.', { crop: { type: 'string' }, from: date, to: date }),
+  T('get_grow_history', 'Sowings (with the seed batch number each was sown from), harvests, losses and yields, as on the History page. Default: the last 8 weeks.', { crop: { type: 'string' }, from: date, to: date }),
   T('get_sow_plan', 'What to sow and why, as on the To sow page: trays needed for the deliveries coming, what is sown already, what is short or cannot be grown in time. Default: deliveries over the next 14 days.', { from: date, to: date }),
   T('get_packing', 'The packing list, as on the Pack page: per day, each drop with its items, the grams of each crop, products and packaging, and what is ticked. Default: today and the next 6 days.', { from: date, to: date }),
   T('get_products', 'Products, as on the Products page: contents (grams of each crop), packaging, prices (standard and per customer), cost to make. Name a product for all its detail.', { product: { type: 'string' }, include_inactive: { type: 'boolean' } }),
   T('get_crops', 'Crops, as on the Crops page: the growing guide (seed per tray, soak, blackout, days to grow, yield), what has really happened, cost per tray, tray recipe and mix parts. Name a crop for all its detail, including crops not grown yet.', { crop: { type: 'string' } }),
-  T('get_seed', 'Seed bags, as on the Seed page: what is left, trays left, when each started and ran out. Default: bags not used up.', { crop: { type: 'string' }, include_used_up: { type: 'boolean' } }),
+  T('get_seed', 'Seed bags, as on the Seed page: batch number (the supplier’s, for environmental health), what is left, trays left, when each started and ran out. Default: bags not used up.', { crop: { type: 'string' }, include_used_up: { type: 'boolean' } }),
   T('get_money', 'Money, as on the Sales and Owed pages: sales, costs and profit for a period, week by week, the best customers and products, and who owes what.', {
     period: { type: 'string', enum: ['week', 'month', 'year'], description: 'This week, month or year (default month). Or give from/to.' }, from: date, to: date,
     owed_detail: { type: 'boolean', description: 'List every unpaid order.' },
@@ -197,7 +197,7 @@ const lookups = {
     }
     return capped(list.map((p) => {
       const t = tagOf(p.crop_id, p.sown_on, p.expected_harvest_on)
-      return slim({ batch: p.id, crop: p.crop_name, sown: day10(p.sown_on), trays: p.trays, left: p.trays_remaining, harvested: p.trays_harvested, thrown_away: p.trays_discarded, snipped_g: p.snipped_g, cut_from: p.opens_on, cut_by: p.final_on, tag: t ? `${t.colour} (${t.words})` : undefined, planned_cuts: cuts.get(p.id), held_from: p.held_from, seed_bag: p.seed_batch_ref, medium: p.medium, cost: p.total_cost, notes: p.notes })
+      return slim({ batch: p.id, crop: p.crop_name, sown: day10(p.sown_on), trays: p.trays, left: p.trays_remaining, harvested: p.trays_harvested, thrown_away: p.trays_discarded, snipped_g: p.snipped_g, cut_from: p.opens_on, cut_by: p.final_on, tag: t ? `${t.colour} (${t.words})` : undefined, planned_cuts: cuts.get(p.id), held_from: p.held_from, seed_batch_number: p.seed_batch_ref, medium: p.medium, cost: p.total_cost, notes: p.notes })
     }))
   },
 
@@ -213,7 +213,7 @@ const lookups = {
     for (const x of h) { const r = row(x.crop_name); r.trays_cut += x.trays; if (x.yield_g) { r.grams += x.yield_g; r.weighed_trays += x.weighed_trays ?? x.trays } }
     for (const x of l) row(x.crop_name).trays_lost += x.trays
     for (const r of crops.values()) r.g_per_weighed_tray = r.weighed_trays ? Math.round(r.grams / r.weighed_trays) : undefined
-    return slim({ from, to, by_crop: [...crops.values()], harvests: capped(h.map((x) => ({ day: day10(x.harvested_on), crop: x.crop_name, trays: x.trays, yield_g: x.yield_g, days_grown: x.days_to_harvest, automatic: x.automatic || undefined, batch: x.planting_id, notes: x.notes }))), losses: l })
+    return slim({ from, to, by_crop: [...crops.values()], sowings: capped(s.map((x) => ({ day: day10(x.sown_on), crop: x.crop_name, trays: x.trays, batch: x.id, seed_batch_number: x.seed_batch_ref }))), harvests: capped(h.map((x) => ({ day: day10(x.harvested_on), crop: x.crop_name, trays: x.trays, yield_g: x.yield_g, days_grown: x.days_to_harvest, automatic: x.automatic || undefined, batch: x.planting_id, notes: x.notes }))), losses: l })
   },
 
   async get_sow_plan({ from, to }, { get }) {
@@ -253,7 +253,7 @@ const lookups = {
     let list = (await get('/api/seed-batches')).batches
     if (!include_used_up) list = list.filter((b) => b.left_g > 0)
     if (crop) list = match(list, crop, (b) => b.crop_name)
-    return capped(list.map((b) => slim({ id: b.id, ref: b.batch_ref, crop: b.crop_name, variety: b.variety, supplier: b.supplier, bought_on: b.purchased_on, bought_g: b.bought_g, cost: b.cost, used_g: b.used_g, left_g: b.left_g, trays_left: b.trays_left, seed_g_per_tray: b.seed_g_per_tray, status: b.status, started: b.start_used_on, finished: b.end_used_on, last_weighed: b.weighed_on, notes: b.notes })))
+    return capped(list.map((b) => slim({ id: b.id, batch_number: b.batch_ref, crop: b.crop_name, variety: b.variety, supplier: b.supplier, bought_on: b.purchased_on, bought_g: b.bought_g, cost: b.cost, used_g: b.used_g, left_g: b.left_g, trays_left: b.trays_left, seed_g_per_tray: b.seed_g_per_tray, status: b.status, started: b.start_used_on, finished: b.end_used_on, last_weighed: b.weighed_on, notes: b.notes })))
   },
 
   async get_money({ period, from, to, owed_detail }, { get, today }) {

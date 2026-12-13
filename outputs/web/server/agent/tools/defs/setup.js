@@ -13,7 +13,8 @@ const settings = {
 }
 const me = { displayName: text(), phone: text(), jobTitle: text(), aboutMe: text() }
 const farm = { name: text(), addressLine1: text(), addressLine2: text(), town: text(), county: text(), postcode: text(),
-  country: text(), phone: text(), website: text(), farmType: text(), teamSize: { type: 'integer', minimum: 0, maximum: 1000 }, about: text() }
+  country: text(), phone: text(), website: text(), farmType: text(), teamSize: { type: 'integer', minimum: 0, maximum: 1000 }, about: text(),
+  legalName: text(), email: text(), vatNumber: text(), companyNumber: text() }
 const staff = list(object({ name: text(), kind: choice('owner', 'family', 'employee', 'seasonal', 'volunteer', 'contractor'), job: text() }, ['name']))
 const revert = (_r, _a, prepared) => prepared.before ? inverse('PUT', prepared.path, prepared.before) : null
 

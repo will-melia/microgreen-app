@@ -4,6 +4,7 @@
   --paper: #f7f5f0; --card: #fff; --ink: #2b322b; --soft: #626a5f; --line: #e5e1d6; --line-2: #d3cfc1;
   --forest: #405247; --deep: #2e3c34; --sage: #708060; --acid: #cbd6a7; --acid-2: #eaf0d9;
   --sow: #47732f; --sow-t: #e7f0dc; --harvest: #8f5c08; --harvest-t: #f9ecd0; --deliver: #275f87; --deliver-t: #e0ecf4; --money: #863a57; --money-t: #f5e5eb;
+  --predict: #6b3fa0; --predict-t: #f1eafa;
   --bad: #a8371f; --bad-t: #fbe8e2; --warn: #8a5a00; --warn-t: #fdf1d3;
   --mono: 'DM Mono', ui-monospace, Menlo, monospace;
   --r: 16px; --r2: 11px; --tap: 44px; --rail: 92px;
@@ -40,7 +41,7 @@ button:disabled { cursor: default; opacity: .5; }
 .art { flex: none; display: block; }
 
 .tone-sow { --c: var(--sow); --t: var(--sow-t); } .tone-harvest { --c: var(--harvest); --t: var(--harvest-t); }
-.tone-deliver { --c: var(--deliver); --t: var(--deliver-t); } .tone-money { --c: var(--money); --t: var(--money-t); }
+.tone-predict { --c: var(--predict); --t: var(--predict-t); } .tone-deliver { --c: var(--deliver); --t: var(--deliver-t); } .tone-money { --c: var(--money); --t: var(--money-t); }
 
 /* ---- shell ---- */
 .shell { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); min-height: 100dvh; }
@@ -125,7 +126,7 @@ button:disabled { cursor: default; opacity: .5; }
 .tag { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 99px; font-size: 12.5px; font-weight: 700; background: #efece3; color: var(--soft); white-space: nowrap; }
 .tag .i { width: 15px; height: 15px; }
 .tag.warn { background: var(--warn-t); color: var(--warn); } .tag.bad { background: var(--bad-t); color: var(--bad); } .tag.good { background: var(--sow-t); color: var(--sow); }
-.tag.blue { background: var(--deliver-t); color: var(--deliver); } .tag.plum { background: var(--money-t); color: var(--money); }
+.tag.predict { background: var(--predict); color: #fff; } .tag.blue { background: var(--deliver-t); color: var(--deliver); } .tag.plum { background: var(--money-t); color: var(--money); }
 
 /* ---- forms ---- */
 input[type=text], input[type=number], input[type=email], input[type=password], input[type=tel], input[type=url], input[type=search], input[type=date], select, textarea, .input { width: 100%; min-width: 0; min-height: var(--tap); padding: 0 12px; border: 1.500px solid var(--line-2); border-radius: 12px; background: #fff; font-weight: 550; }
@@ -299,6 +300,9 @@ dialog::backdrop { background: rgb(35 42 37 / 42%); }
 
 /* ---- setup, sign-in, paper ---- */
 .setup { columns: 2 440px; column-gap: 14px; } .setup > .panel { break-inside: avoid; margin-bottom: 14px; }
+.logo-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; } .logo-pick small { display: block; margin-top: 6px; }
+.logo-box { width: 132px; height: 88px; flex: none; display: grid; place-items: center; padding: 8px; background: #fff; border: 1px dashed var(--line-2); border-radius: 10px; font-size: 12.5px; } .logo-box img { max-width: 100%; max-height: 70px; object-fit: contain; }
+.paper-logo { display: block; max-width: 240px; max-height: 88px; margin-bottom: 12px; print-color-adjust: exact; }
 .weekdays { display: grid; grid-template-columns: 118px 1fr; align-items: center; gap: 8px; } .weekdays b { display: flex; align-items: center; gap: 8px; color: var(--c); } .weekdays > div { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
 .weekdays button { min-height: 42px; border-radius: 10px; background: #f3f1ea; font-weight: 650; font-size: 13.5px; text-align: center; } .weekdays button:hover { background: var(--t); } .weekdays button.on { background: var(--c); color: #fff; }
 .weekdays button.move-day { min-height: 30px; background: none; padding: 0; font-size: 13px; color: var(--c); }

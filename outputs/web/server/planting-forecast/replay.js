@@ -37,7 +37,7 @@ export async function replay(db, uid, { from, to, models = [], predictor = predi
   const crops = await cropFacts(db, uid)
   const windows = []
   for (const run of runs) {
-    const pack = run.evidence
+    const { run_stats: _stats, ...pack } = run.evidence
     const customers = new Set(pack.customers.map((c) => c.id))
     const observed = await observedOrders(db, uid, run.as_of, run.through)
     const known = new Set(pack.real.map((r) => r.id))

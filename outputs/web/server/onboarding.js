@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { audit } from './auth/audit.js'
 import { noStore, requireAuth } from './auth/middleware.js'
-import { HttpError, normName, normPhone } from './auth/validate.js'
+import { HttpError, normEmail, normName, normPhone } from './auth/validate.js'
 import { pool, tx } from './db.js'
 
 // One login = one farm. This is the signed-in user's own profile: about them, about their farm, their team list (names only,
@@ -39,6 +39,7 @@ const farmView = (f) => !f ? null : ({
   name: f.name, addressLine1: f.address_line1, addressLine2: f.address_line2, town: f.town, county: f.county,
   postcode: f.postcode, country: f.country, phone: f.phone, website: f.website, farmType: f.farm_type,
   teamSize: f.team_size, about: f.about, aiNotes: f.ai_notes,
+  legalName: f.legal_name, email: f.email, vatNumber: f.vat_number, companyNumber: f.company_number,
 })
 
 router.get('/', async (req, res) => {
@@ -79,6 +80,19 @@ router.put('/farm', async (req, res) => {
   if (!/^[A-Z]{2}$/.test(country)) throw new HttpError(400, 'Country must be a 2-letter code, e.g. GB.')
   const team = b.teamSize === '' || b.teamSize == null ? null : Number(b.teamSize)
   if (team !== null && (!Number.isInteger(team) || team < 0 || team > 1000)) throw new HttpError(400, 'Team size must be a whole number.')
+  // What goes on invoices: left as it is when not sent, so a change to the address alone never wipes it.
+  const { rows: [was] } = await pool.query('select * from farm_profile where user_id=$1', [u.id])
+  const kept = (key, column, parse) => (key in b ? parse(b[key]) : was?.[column] ?? null)
+  const email = kept('email', 'email', (x) => {
+    if (x == null || x === '') return null
+    const e = normEmail(x)
+    if (!e) throw new HttpError(400, 'Please enter a valid email address for invoices.')
+    return e
+  })
+  const extra = [
+    kept('legalName', 'legal_name', (x) => line(x, 'Business name', 160)), email,
+    kept('vatNumber', 'vat_number', (x) => line(x, 'VAT number', 20)), kept('companyNumber', 'company_number', (x) => line(x, 'Company number', 20)),
+  ]
   const v = [
     required(line(b.name, 'Farm name', 120), 'Farm name'), required(line(b.addressLine1, 'Address', 120), 'Address'),
     line(b.addressLine2, 'Address line 2', 120), required(line(b.town, 'Town or city', 80), 'Town or city'),
@@ -86,14 +100,40 @@ router.put('/farm', async (req, res) => {
     line(b.farmType, 'What you grow', 200), team, para(b.about, 'About the farm', 2000),
   ]
   const { rows: [farm] } = await pool.query(
-    `insert into farm_profile (user_id, name, address_line1, address_line2, town, county, postcode, country, phone, website, farm_type, team_size, about)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+    `insert into farm_profile (user_id, name, address_line1, address_line2, town, county, postcode, country, phone, website, farm_type, team_size, about, legal_name, email, vat_number, company_number)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
      on conflict (user_id) do update set name=excluded.name, address_line1=excluded.address_line1, address_line2=excluded.address_line2,
        town=excluded.town, county=excluded.county, postcode=excluded.postcode, country=excluded.country, phone=excluded.phone,
-       website=excluded.website, farm_type=excluded.farm_type, team_size=excluded.team_size, about=excluded.about
-     returning *, (xmax = 0) as created`, [u.id, ...v])
+       website=excluded.website, farm_type=excluded.farm_type, team_size=excluded.team_size, about=excluded.about,
+       legal_name=excluded.legal_name, email=excluded.email, vat_number=excluded.vat_number, company_number=excluded.company_number
+     returning *, (xmax = 0) as created`, [u.id, ...v, ...extra])
   await audit(farm.created ? 'farm_created' : 'farm_updated', { req, userId: u.id })
   res.json({ ok: true, farm: farmView(farm) })
+})
+
+// The logo, as a data address the page can show and put in a PDF. Only a small JPEG is kept: the browser shrinks and converts
+// whatever was picked, and nothing else is accepted here.
+const LOGO_PREFIX = 'data:image/jpeg;base64,'
+const LOGO_MAX = 200000
+router.get('/logo', async (req, res) => {
+  const u = await currentUser(req)
+  const { rows: [r] } = await pool.query('select image from farm_logo where user_id=$1', [u.id])
+  res.json({ ok: true, logo: r ? LOGO_PREFIX + r.image.toString('base64') : null })
+})
+router.put('/logo', async (req, res) => {
+  const u = await currentUser(req)
+  const logo = req.body?.logo
+  if (logo === null) {
+    await pool.query('delete from farm_logo where user_id=$1', [u.id])
+    return res.json({ ok: true })
+  }
+  const bad = () => new HttpError(400, 'That picture could not be used as a logo.')
+  if (typeof logo !== 'string' || !logo.startsWith(LOGO_PREFIX)) throw bad()
+  const image = Buffer.from(logo.slice(LOGO_PREFIX.length), 'base64')
+  if (image.length > LOGO_MAX) throw new HttpError(400, 'That logo is too big. Try a simpler or smaller picture.')
+  if (!(image[0] === 0xff && image[1] === 0xd8 && image[2] === 0xff && image.at(-2) === 0xff && image.at(-1) === 0xd9)) throw bad()
+  await pool.query('insert into farm_logo (user_id, image) values ($1,$2) on conflict (user_id) do update set image=excluded.image', [u.id, image])
+  res.json({ ok: true })
 })
 
 // Free text the future AI agent will read. Plain text only; never rendered as HTML.

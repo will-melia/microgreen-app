@@ -12,7 +12,7 @@ const existing = {
   get_packing: ['packing', 'packing list', 'boxes to pack', 'delivery run list', 'what to pack'],
   get_products: ['products', 'product composition', 'product recipe', 'what is in a mix', 'cost to make product'],
   get_crops: ['crops', 'crop growing details', 'seed per tray', 'crop information', 'days to grow crop'],
-  get_seed: ['seed', 'seed left', 'seed stock levels', 'seed inventory', 'when seed runs out'],
+  get_seed: ['seed', 'seed left', 'seed stock levels', 'seed inventory', 'when seed runs out', 'seed batch number', 'environmental health traceability'],
   get_money: ['money', 'financial overview', 'how is the farm doing', 'sales costs and profits', 'money overview'],
   get_costs: ['costs', 'cost overview', 'farm costs', 'operating expenses', 'costs breakdown'],
   get_trials: ['trials', 'growing trials progress', 'running experiments', 'what we are testing', 'growing trial summary'],

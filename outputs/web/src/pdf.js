@@ -46,8 +46,21 @@ function wrap(text, width, size, bold) {
 
 const W = 595, H = 842, M = 48, RIGHT = W - M
 
+/** A JPEG given as a data address, as its own bytes and size. A PDF can hold one without unpacking it. */
+function jpeg(address) {
+  if (!address) return null
+  const data = atob(address.slice(address.indexOf(',') + 1))
+  const byte = (i) => data.charCodeAt(i)
+  // walk the blocks up to the one that states the size
+  for (let i = 2; i + 9 < data.length && byte(i) === 0xff; i += 2 + (byte(i + 2) << 8) + byte(i + 3)) {
+    const kind = byte(i + 1)
+    if (kind >= 0xc0 && kind <= 0xc3) return { data, height: (byte(i + 5) << 8) + byte(i + 6), width: (byte(i + 7) << 8) + byte(i + 8), colours: byte(i + 9) === 1 ? 'DeviceGray' : 'DeviceRGB' }
+  }
+  return null
+}
+
 /**
- * doc = { title, from: [name, ...lines], meta: [[label, value]], toTitle, to: [name, ...lines], columns: [label] (right-hand number columns),
+ * doc = { title, logo (a JPEG data address, or nothing), from: [name, ...lines], meta: [[label, value]], toTitle, to: [name, ...lines], columns: [label] (right-hand number columns),
  *         rows: [{ name, sub, cells: [text] }], totals: [[label, value, bold]], notes: [{ title, text }] }
  * Returns the file as bytes.
  */
@@ -65,6 +78,13 @@ export function pdfBytes(doc) {
 
   // who it is from, and which document this is
   let left = y - 12
+  const logo = jpeg(doc.logo)
+  if (logo) {
+    const k = Math.min(180 / logo.width, 66 / logo.height)
+    const w = logo.width * k, h = logo.height * k
+    page.push(`q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${M} ${(y - h).toFixed(2)} cm /Logo Do Q`)
+    left = y - h - 22
+  }
   for (const [i, line] of doc.from.entries()) {
     for (const l of wrap(line, 260, i ? 10 : 15, !i)) { text(l, M, left, { size: i ? 10 : 15, bold: !i }); left -= i ? 13 : 19 }
   }
@@ -121,11 +141,14 @@ export function pdfBytes(doc) {
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>',
   ]
+  const logoAt = 5 + pages.length * 2                         // after every page, if there is one
+  const pictures = logo ? ` /XObject << /Logo ${logoAt} 0 R >>` : ''
   for (const [i, p] of pages.entries()) {
     const content = p.join('\n')
-    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${6 + i * 2} 0 R >>`)
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${pictures} >> /Contents ${6 + i * 2} 0 R >>`)
     objects.push(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`)
   }
+  if (logo) objects.push(`<< /Type /XObject /Subtype /Image /Width ${logo.width} /Height ${logo.height} /ColorSpace /${logo.colours} /BitsPerComponent 8 /Filter /DCTDecode /Length ${logo.data.length} >>\nstream\n${logo.data}\nendstream`)
   let out = '%PDF-1.4\n%\xe2\xe3\xcf\xd3\n'
   const at = objects.map((o, i) => { const offset = out.length; out += `${i + 1} 0 obj\n${o}\nendobj\n`; return offset })
   const xref = out.length

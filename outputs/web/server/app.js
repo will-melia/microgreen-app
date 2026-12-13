@@ -37,6 +37,7 @@ export function createApp({ testClock } = {}) {
   app.disable('x-powered-by')
   app.use(helmet())
   app.use('/api/agent/memory', express.json({ limit: '100kb' }))   // a memory page can hold 20,000 letters; this parser runs first, so the 20kb one below skips these
+  app.use('/api/onboarding/logo', express.json({ limit: '400kb' }))   // a picture, for the same reason
   app.use(express.json({ limit: '20kb' }))
   app.use(cookieParser())
 

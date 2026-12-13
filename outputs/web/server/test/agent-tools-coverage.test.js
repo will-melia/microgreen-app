@@ -12,6 +12,7 @@ const exclusions = {
   '/api/billing': 'Plans and tokens',
   '/api/test-clock': 'Testing account only',
   '/api/agent': 'Chat and memory UI transport',
+  '/api/onboarding/logo': 'A picture picked from the owner’s own computer',
 }
 const mounts = ['/api', '/api/onboarding', '/api/auth', '/api/auth/oauth', '/api/admin', '/api/billing', '/api/test-clock']
 const normalize = (route) => route.replace(/:[\w]+/g, ':param').replace(/\/$/, '')

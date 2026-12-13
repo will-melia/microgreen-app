@@ -50,7 +50,7 @@ function Effects({ r, choices, onChoose }) {
         </li>)}</ul>
         <p className="muted">Cancel stays cancelled even if you remove the break.</p>
       </div>}
-      {dropped.length > 0 && <div className="group"><h3><Icon name="repeat" />Standing deliveries that drop out ({dropped.length})</h3><p className="muted">{dates(dropped.slice(0, 12))}{dropped.length > 12 ? ` · and ${dropped.length - 12} more` : ''}. They come back if you remove or shorten the break.</p></div>}
+      {dropped.length > 0 && <div className="group"><h3><Icon name="repeat" />Deliveries on hold ({dropped.length})</h3><p className="muted">{dates(dropped.slice(0, 12))}{dropped.length > 12 ? ` · and ${dropped.length - 12} more` : ''}. They come back if you remove or shorten the break.</p></div>}
       {r.fixed.length > 0 && <div className="group"><h3><Icon name="check" />Left as they are ({r.fixed.length})</h3><p className="muted">{r.fixed.map((x) => `${x.customer_name} ${fmtDay(x.date)} (${x.why})`).join(' · ')}</p></div>}
       {at_risk.length > 0 && <div className="group"><h3><Icon name="alert" />Not ready before you go ({sum(at_risk, (t) => t.trays)} trays)</h3>
         <p className="muted">{[...groupBy(at_risk, (t) => t.crop_name)].map(([name, ts]) => `${shortName(name)} × ${sum(ts, (t) => t.trays)}`).join(' · ')}. Nobody can water them: cut them early, or write them off.</p></div>}
@@ -99,12 +99,12 @@ export function BreakForm({ customer = null, was = null, onClose }) {
     toast(was ? 'Dates changed' : customerId ? 'Break saved' : 'Closure saved'); onClose()
   })
   const remove = async () => {
-    if (!(await ask({ title: 'Remove this break?', text: 'The standing deliveries it took off come back. Orders you cancelled or skipped yourself stay as they are.', yes: 'Remove' }))) return
+    if (!(await ask({ title: 'Remove this break?', text: 'Upcoming deliveries on hold come back. Orders you cancelled or skipped yourself stay as they are.', yes: 'Remove' }))) return
     if (await tryTo(() => write(`/api/breaks/${was.id}`, { method: 'DELETE' }, CHANGES.breaks), 'Removed')) onClose()
   }
   const who = customer?.name ?? was?.customer_name
   return (
-    <Sheet tone="deliver" title={customerId ? `${who} is away` : 'Farm closed'} sub={customerId ? 'No standing deliveries to them on these days' : 'A holiday, or any days off'} onClose={onClose}
+    <Sheet tone="deliver" title={customerId ? `${who} is away` : 'Farm closed'} sub={customerId ? 'Open deliveries paused on these days' : 'A holiday, or any days off'} onClose={onClose}
       foot={<>{was && <Btn kind="danger" icon="trash" onClick={remove}>Remove</Btn>}<Btn kind="tone" icon="check" busy={busy} disabled={!ready || !fresh || !!look.error} onClick={save}>{was ? 'Save' : 'Save the break'}</Btn></>}>
       <div className="two break-dates">
         <Field label="First day off"><input type="date" value={f.first_day} onChange={(e) => setF({ ...f, first_day: e.target.value, last_day: f.last_day && f.last_day >= e.target.value ? f.last_day : e.target.value })} /></Field>

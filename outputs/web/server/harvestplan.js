@@ -22,7 +22,7 @@ export const cuttingDays = (s) => (s.harvest_days?.length ? s.harvest_days : s.d
 const isCut = (d, cut) => !cut.length || cut.includes(isoDow(d))
 /** `moves` = one-off changes, Map usual day -> the day it happens instead (days.js). */
 const NO_MOVES = new Map()
-const isCutDay = (d, cut, moves) => !moves.shut?.(d) && ([...moves.values()].includes(d) || (!moves.has(d) && isCut(d, cut)))
+export const isCutDay = (d, cut, moves) => !moves.shut?.(d) && ([...moves.values()].includes(d) || (!moves.has(d) && isCut(d, cut)))
 export const latestOnOrBefore = (d, weekdays) => { while (!isCut(d, weekdays)) d = addDays(d, -1); return d }
 /** The day a delivery is cut: the latest cutting day up to it, or up to the day before it when you cut ahead. */
 export function cutFor(delivery, cut, ahead = 0, moves = NO_MOVES) {

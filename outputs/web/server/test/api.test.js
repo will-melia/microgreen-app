@@ -1,4 +1,4 @@
-import { after, before, test } from 'node:test'
+import { after, before, mock, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { call, close, mkCatalogueCrop, mkUser, setup, teardown } from './helpers.js'
 
@@ -6,13 +6,15 @@ import { call, close, mkCatalogueCrop, mkUser, setup, teardown } from './helpers
 // orders, payments, profit, forecast, reminders, experiments.
 let u, radish, pea, mix
 before(async () => {
+  // The shared rota, orders and overdue reminders in this file are dated around this Wednesday.
+  mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-09T12:00:00Z') })
   await setup()
   u = await mkUser('api')
   radish = await mkCatalogueCrop('api-radish', { name: 'API Radish' })
   pea = await mkCatalogueCrop('api-pea', { name: 'API Pea', category: 'legume' })
   mix = await mkCatalogueCrop('api-mix', { name: 'API Mix', category: 'mix', is_mix: true })
 })
-after(teardown)
+after(async () => { mock.timers.reset(); await teardown() })
 
 const ok = (r, status = 200) => { assert.equal(r.status, status, JSON.stringify(r)); return r }
 

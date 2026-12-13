@@ -62,3 +62,63 @@ test('months are the finished weeks, and weeks before costs are counted show sal
   }
   assert.equal(ok(await call(u, 'GET', '/api/costs/settings')).settings.counted_from, done.at(-3).ends)
 })
+
+test('Home shows the new Friday bar only from the first scheduled harvest', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-05T12:00Z') })
+  const { u } = await farm('home-window')
+  const { signAccessToken } = await import('../auth/tokens.js')
+  const latest = async () => {
+    // Moving the clock ahead by days expires the original test session.
+    u.token = await signAccessToken({ id: u.id, role: 'member' })
+    const { weeks } = ok(await call(u, 'GET', '/api/profit/weeks?weeks=8&home=1'))
+    assert.equal(weeks.length, 8)
+    return weeks.at(-1).ends
+  }
+  assert.equal(await latest(), '2026-12-04')
+  t.mock.timers.setTime(Date.parse('2026-12-08T23:59Z'))
+  assert.equal(await latest(), '2026-12-04')
+  t.mock.timers.setTime(Date.parse('2026-12-09T00:00Z'))
+  assert.equal(await latest(), '2026-12-11')
+  ok(await call(u, 'POST', '/api/day-moves', { kind: 'harvest', moves: [{ from: '2026-12-09', to: '2026-12-11' }] }))
+  assert.equal(await latest(), '2026-12-04')
+  t.mock.timers.setTime(Date.parse('2026-12-10T00:00Z'))
+  assert.equal(await latest(), '2026-12-11')
+})
+
+test('Money opens Monday–Sunday sales on the first cut and retains older sales across views', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-08T23:59Z') })
+  const { u } = await farm('money-window')
+  const customer_id = ok(await call(u, 'POST', '/api/customers', { name: 'Cafe' }), 201).id
+  for (const [delivery_date, unit_price] of [['2022-01-03', 7], ['2026-12-06', 9], ['2026-12-07', 11], ['2026-12-09', 13], ['2026-12-11', 15]]) {
+    ok(await call(u, 'POST', '/api/orders', { customer_id, delivery_date, lines: [{ crop_id: radish, qty_ordered: 1, unit_price }] }), 201)
+  }
+  const report = async (path) => ok(await call(u, 'GET', '/api/' + path + '?money=1'))
+  const check = async (current, first) => {
+    const r = await report('profit/weeks')
+    assert.equal(r.first_harvest, first)
+    assert.equal(r.weeks[0].revenue, 7)
+    assert.equal(r.weeks.at(-2).revenue, 9)
+    assert.equal(r.weeks.at(-1).week_start, '2026-12-07')
+    assert.equal(r.weeks.at(-1).ends, '2026-12-13')
+    assert.equal(r.weeks.at(-1).revenue, current)
+    assert.equal((await report('sales/customers')).rows.reduce((a, w) => a + w.revenue, 0), 16 + current)
+    assert.equal((await report('sales/weekly')).total_revenue, 16 + current)
+  }
+  await check(0, '2026-12-09')
+  ok(await call(u, 'PUT', '/api/costs/settings', { counted_from: '2026-12-07' }))
+  t.mock.timers.setTime(Date.parse('2026-12-09T00:01Z'))
+  await check(24, '2026-12-09')
+  ok(await call(u, 'POST', '/api/day-moves', { kind: 'harvest', moves: [{ from: '2026-12-09', to: '2026-12-11' }] }))
+  await check(0, '2026-12-10')
+})
+
+test('Money ranges include whole weeks across year boundaries and short months', async () => {
+  const { moneyRangeStart } = await import('../../src/lib.js')
+  const start = (range) => moneyRangeStart('2026-12-12', range)
+  assert.equal(start('1'), '2026-11-09')
+  assert.equal(start('3'), '2026-09-07')
+  assert.equal(start('6'), '2026-06-08')
+  assert.equal(start('12'), '2025-12-08')
+  assert.ok(start('all') < '2022-01-03')
+  assert.equal(moneyRangeStart('2021-03-31', '1'), '2021-03-01')
+})

@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import Icon from './art/icons.jsx'
 import { BagArt, CropArt, shortName, useCropMap } from './art/art.jsx'
 import { CHANGES, invalidate, keys, useResource, write } from './data.jsx'
 import { Btn, Empty, Err, Field, Form, Head, More, Sheet, Tag, Wait, ask, toast, tryTo, useSave } from './kit.jsx'
@@ -35,7 +37,7 @@ export default function Seed() {
   )
   return (
     <>
-      <Head title="Seed"><Tabs of="/trays" /><Btn icon="plus" kind="primary" onClick={() => add('buy', { kind: 'seed' })}>Bought seed</Btn></Head>
+      <Head title="Seed"><Tabs of="/trays" /><Link className="btn" to="/trays/seed/record"><Icon name="print" /><span>Inspection record</span></Link><Btn icon="plus" kind="primary" onClick={() => add('buy', { kind: 'seed' })}>Bought seed</Btn></Head>
       <Wait res={res} />
       {uncounted.length > 0 && <p className="say warn mb">{plural(uncounted.length, 'bag')} worth {money(sum(uncounted, (b) => b.cost))} {uncounted.length === 1 ? 'is' : 'are'} missing from your costs.<button type="button" onClick={count}>Count {uncounted.length === 1 ? 'it' : 'them'}</button></p>}
       {res.data && !bags.length && <Empty art={<BagArt level={0.8} size={110} />} title="No seed yet" action={<Btn kind="primary" icon="plus" onClick={() => add('buy', { kind: 'seed' })}>Bought seed</Btn>}>Add each bag you buy. The app takes what you sow out of it and says when it is running low.</Empty>}
@@ -60,7 +62,7 @@ function Bag({ b }) {
     <div className="panel">
       <div className="row">
         <span className="grow"><b>{b.status === 'WAITING TO START' || b.status === 'FINISHED' || left == null ? (b.bought_g ? grams(b.bought_g) : 'Size not known') : b.bought_g ? `${grams(left)} of ${grams(b.bought_g)}` : `${grams(left)} left`}</b>
-          <small className="muted" style={{ display: 'block' }}>{[b.purchased_on && `bought ${fmtShort(b.purchased_on)}`, b.supplier, b.cost != null && money(b.cost), b.trays_sown > 0 && `${plural(b.trays_sown, 'tray')} sown`].filter(Boolean).join(' · ')}</small></span>
+          <small className="muted" style={{ display: 'block' }}>{[`batch ${b.batch_ref}`, b.purchased_on && `bought ${fmtShort(b.purchased_on)}`, b.supplier, b.cost != null && money(b.cost), b.trays_sown > 0 && `${plural(b.trays_sown, 'tray')} sown`].filter(Boolean).join(' · ')}</small></span>
         <Tag tone={tone}>{word}</Tag>
         <Btn className="small" icon="edit" onClick={() => setEdit(!edit)} aria-expanded={edit}>Change</Btn>
       </div>
@@ -121,16 +123,17 @@ function BagForm({ b, onDone }) {
     invalidate(...CHANGES.trays); toast('Saved'); onDone()
   })
   const remove = async () => {
-    if (!(await ask({ title: 'Delete this bag?', text: b.trays_sown ? `${plural(b.trays_sown, 'tray')} sown from it stay in your history.` : 'It also comes out of your costs.', yes: 'Delete', danger: true }))) return
+    if (!(await ask({ title: 'Delete this bag?', text: b.trays_sown ? `${plural(b.trays_sown, 'tray')} sown from it stay in your history, but lose this batch number from your seed record. A used-up bag is best kept.` : 'It also comes out of your costs.', yes: 'Delete', danger: true }))) return
     if (await tryTo(() => write(`/api/seed-batches/${b.id}${b.trays_sown ? '' : '?purchase=true'}`, { method: 'DELETE' }, CHANGES.costs), 'Deleted')) invalidate(...CHANGES.trays)
   }
   return (
     <div style={{ marginTop: 14 }}><Form onSave={save}>
+      <Field label="Batch number" hint="The number on the seed bag, for environmental health"><input type="text" maxLength={100} value={f.batch_ref} onChange={set('batch_ref')} required /></Field>
       <div className="two"><Field label="Bag size" suffix="g"><input type="number" step="any" min="0" value={f.bought_g} onChange={set('bought_g')} /></Field><Field label={`Paid (${moneySign()})`}><input type="number" step="any" min="0" value={f.cost} onChange={set('cost')} /></Field></div>
       <div className="two"><Field label="From"><input type="text" value={f.supplier} onChange={set('supplier')} /></Field><Field label="Bought on"><input type="date" value={f.purchased_on} onChange={set('purchased_on')} /></Field></div>
       <Field label="This bag is"><select value={f.tracking} onChange={set('tracking')}><option value="waiting">Not opened yet</option><option value="tracking">Open, count it down as I sow</option><option value="ignored">Not counted</option></select></Field>
-      <More label="Batch number, variety, link, notes">
-        <div className="two"><Field label="Batch number"><input type="text" value={f.batch_ref} onChange={set('batch_ref')} required /></Field><Field label="Variety"><input type="text" value={f.variety} onChange={set('variety')} /></Field></div>
+      <More label="Variety, link, notes">
+        <Field label="Variety"><input type="text" value={f.variety} onChange={set('variety')} /></Field>
         <div className="two"><Field label="Seed per tray from this bag" suffix="g" hint={f.seed_g_per_tray === '' ? 'Uses the crop’s usual amount' : null}><input type="number" step="any" min="0" value={f.seed_g_per_tray} onChange={set('seed_g_per_tray')} /></Field><Field label="Already used before" suffix="g"><input type="number" step="any" min="0" value={f.used_before_g} onChange={set('used_before_g')} /></Field></div>
         <Field label="Where to buy it again"><input type="url" placeholder="https://" value={f.product_url} onChange={set('product_url')} /></Field>
         {b.product_url && <a href={b.product_url} target="_blank" rel="noreferrer">Open the shop page</a>}

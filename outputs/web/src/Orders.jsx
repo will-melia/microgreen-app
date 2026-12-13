@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { HOW, deliver, items, orderWords, pay, useSoldProducts } from './actions.jsx'
 import Icon from './art/icons.jsx'
 import { ProductArt, shortName } from './art/art.jsx'
-import { CHANGES, invalidate, keys, load, useResource, write } from './data.jsx'
+import { CHANGES, forecastActivity, invalidate, keys, load, useResource, write } from './data.jsx'
 import { Btn, Empty, Err, Field, Head, More, Seg, Sheet, Stepper, Switch, Tag, Tiles, Wait, ask, toast, tryTo, useSave, useSome } from './kit.jsx'
 import { NONE, addDays, fmt, fmtDay, fmtShort, isoDow, isoToday, mondayOf, money, moneySign, num, plural, sum, priceText, gone, toLeave } from './lib.js'
 import { Tabs, useAdd } from './nav.jsx'
@@ -14,6 +14,7 @@ import OrderForm, { priceOf } from './OrderForm.jsx'
 import Handover from './Handover.jsx'
 import ShopVisit from './ShopVisit.jsx'
 import { BreakBanner } from './Breaks.jsx'
+import { WeekOutlook, PredictedCard, PredictedRow, PredictedSheet, predictedUnits, usePredicted } from './Predicted.jsx'
 import './Orders.css'
 
 const useArt = () => { const product = useSoldProducts(); return (l) => product(l.product_id)?.crops ?? (l.crop_id ? [{ crop_id: l.crop_id }] : []) }
@@ -53,8 +54,11 @@ export default function Orders() {
   const planned = far ? (pres.data?.planned ?? NONE).filter((p) => p.delivery_date >= days[0] && p.delivery_date <= days[6]) : NONE
   const week = orders.filter((o) => o.delivery_date >= days[0] && o.delivery_date <= days[6] && (o.status !== 'cancelled' || o.missed_at) && !isUnbilled(o))
   const diff = Math.round((Date.parse(start) - Date.parse(mondayOf(today))) / 604800000)
+  const predicted = usePredicted()
+  const expected = predicted.cards.filter((c) => c.delivery_date >= days[0] && c.delivery_date <= days[6])
+  const [guess, setGuess] = useState(null)                          // the predicted delivery being looked at
+  const guessed = expected.find((c) => c.key === guess) ?? predicted.cards.find((c) => c.key === guess)
   const n = week.length + planned.length
-  const busyDays = new Set([...week.map((o) => o.delivery_date), ...planned.map((p) => p.delivery_date)])
   return (
     <>
       <Head title="Orders"><Tabs of="/orders" /><Btn icon="plus" kind="primary" onClick={() => add('order')}>New order</Btn></Head>
@@ -65,28 +69,45 @@ export default function Orders() {
         {diff !== 0 && <button type="button" className="textlink" onClick={() => setStart(mondayOf(today))}>This week</button>}
         {n > 0 && <span className="muted mono">{`${plural(n, 'order')} · ${money(sum(week, (o) => (o.shop_stock ? 0 : o.total)) + sum(planned, (p) => p.total))}${planned.length ? (planned.length === n ? ', from standing orders' : `, ${planned.length} from standing orders`) : ''}`}</span>}
       </div>
+      <PredictionStatus forecast={predicted.forecast} />
+      <WeekOutlook forecast={predicted.forecast} monday={start} />
+      {expected.length > 0 && <p className="predicted-key"><Tag tone="predict">Predicted</Tag><span>{`${plural(expected.length, 'delivery', 'deliveries')} expected (${predictedUnits(expected)} units), not ordered yet.`}</span></p>}
       <BreakBanner from={days[0]} to={days[6]} what="delivering" />
       <Wait res={res} />
       {far && pres.error && <p className="say bad"><Icon name="alert" />Could not load the standing orders for this week.</p>}
       {res.data && (
-        <div className={`week${busyDays.size < 5 ? ' fits' : ''}`} style={{ '--days': days.map((d) => (busyDays.has(d) ? 'minmax(0, 2.6fr)' : 'minmax(0, 1fr)')).join(' ') }}>
-          {days.map((d) => {
-            const list = [...week.filter((o) => o.delivery_date === d).map((o) => ({ o, name: o.customer_name })), ...planned.filter((p) => p.delivery_date === d).map((p) => ({ p, name: p.customer_name }))]
-              .sort((a, b) => a.name.localeCompare(b.name))
-            return (
-              <section key={d} className={`day${d === today ? ' today' : ''}${list.length ? '' : ' none'}${d < today ? ' past' : ''}`}>
-                <header><b>{fmt(d, { weekday: 'short' })}</b><span>{fmt(d, { day: 'numeric', month: 'short' })}</span>{d >= today && toDeliver(orders, d).length > 0 && <button type="button" className="icon-btn" onClick={() => setMove(d)}><Icon name="calendar" label={`Move ${fmtDay(d)}’s deliveries`} /></button>}<button type="button" className="icon-btn" onClick={() => add('order', { day: d })}><Icon name="plus" label={`Add an order for ${fmtDay(d)}`} /></button></header>
-                {list.map((x) => (x.o ? <OrderCard key={x.o.id} o={x.o} onOpen={() => setOpen(x.o.id)} /> : <PlannedCard key={x.p.key} p={x.p} onOpen={() => setPlan(x.p)} />))}
-              </section>
-            )
-          })}
-        </div>
+        <WeekDays days={days} orders={week} planned={planned} expected={expected} onOrder={setOpen} onPlan={setPlan} onGuess={setGuess}
+          tools={(d) => <>{d >= today && toDeliver(orders, d).length > 0 && <button type="button" className="icon-btn" onClick={() => setMove(d)}><Icon name="calendar" label={`Move ${fmtDay(d)}’s deliveries`} /></button>}<button type="button" className="icon-btn" onClick={() => add('order', { day: d })}><Icon name="plus" label={`Add an order for ${fmtDay(d)}`} /></button></>} />
       )}
       {open && <OrderPanel id={open} onClose={() => setOpen(null)} />}
+      {guessed && <PredictedSheet card={guessed} forecast={predicted.forecast} onClose={() => setGuess(null)} />}
       {move && <MoveDay kind="deliver" day={move} onClose={() => setMove(null)} />}
       {plan && <PlannedSheet p={plan} onClose={() => setPlan(null)} onOrder={(id) => { setPlan(null); setOpen(id) }} onStanding={(cycle) => { setEdit({ customer_id: plan.customer_id, was: { weekday: isoDow(plan.delivery_date), cycle } }); setPlan(null) }} />}
       {edit && <OrderForm {...edit} onClose={() => setEdit(null)} />}
     </>
+  )
+}
+
+/** Seven days side by side, a card for each delivery: orders made, standing orders still to be made, and predictions.
+    `colour` = the week's tag, to mark each day with; `tools(day)` = the buttons in a day's header. */
+export function WeekDays({ days, orders, planned, expected, colour, tools, onOrder, onPlan, onGuess }) {
+  const today = isoToday()
+  const busyDays = new Set([...orders, ...planned, ...expected].map((x) => x.delivery_date))
+  return (
+    <div className={`week${busyDays.size < 5 ? ' fits' : ''}`} style={{ '--days': days.map((d) => (busyDays.has(d) ? 'minmax(0, 2.6fr)' : 'minmax(0, 1fr)')).join(' ') }}>
+      {days.map((d) => {
+        const list = [...orders.filter((o) => o.delivery_date === d).map((o) => ({ o, name: o.customer_name })), ...planned.filter((p) => p.delivery_date === d).map((p) => ({ p, name: p.customer_name }))]
+          .sort((a, b) => a.name.localeCompare(b.name))
+        const maybe = expected.filter((c) => c.delivery_date === d).sort((a, b) => a.name.localeCompare(b.name))
+        return (
+          <section key={d} className={`day${d === today ? ' today' : ''}${list.length + maybe.length ? '' : ' none'}${d < today ? ' past' : ''}`} style={colour && { borderTop: `6px solid ${colour.bg}` }}>
+            <header><b>{fmt(d, { weekday: 'short' })}</b><span>{fmt(d, { day: 'numeric', month: 'short' })}</span>{colour && <em className="wtag" style={{ background: colour.bg, color: colour.ink }}>{colour.colour}</em>}{tools(d)}</header>
+            {list.map((x) => (x.o ? <OrderCard key={x.o.id} o={x.o} onOpen={() => onOrder(x.o.id)} /> : <PlannedCard key={x.p.key} p={x.p} onOpen={() => onPlan(x.p)} />))}
+            {maybe.map((c) => <PredictedCard key={c.key} card={c} onOpen={() => onGuess(c.key)} />)}
+          </section>
+        )
+      })}
+    </div>
   )
 }
 
@@ -104,7 +125,7 @@ function PlannedCard({ p, onOpen }) {
 
 const CYCLE_WORDS = { every: 'every week', week1: 'every 2 weeks', week2: 'every 2 weeks' }
 
-function PlannedSheet({ p, onClose, onOrder, onStanding }) {
+export function PlannedSheet({ p, onClose, onOrder, onStanding }) {
   const artOf = useArt()
   const [run, busy, err] = useSave()
   // make this one delivery into a real order (the rest of the standing order is not touched), then hand it back
@@ -328,7 +349,12 @@ export function AllOrders() {
   const rows = orders.filter((o) => (show === 'unbilled' ? isUnbilled(o) : isUnbilled(o) ? false : show === 'unpaid' ? o.balance_owed > 0.004 && (o.delivery_date <= today || o.invoice_ref) : show === 'cancelled' ? o.status === 'cancelled' : show === 'coming' ? o.delivery_date > today && o.status !== 'cancelled' : o.delivery_date <= today && o.status !== 'cancelled'))
     .filter((o) => !words || `${o.customer_name} ${o.invoice_ref ?? ''} ${orderWords(o)} ${fmtDay(o.delivery_date)}`.toLowerCase().includes(words))
     .sort((a, b) => (show === 'coming' ? a.delivery_date.localeCompare(b.delivery_date) : b.delivery_date.localeCompare(a.delivery_date)) || b.id - a.id)
-  const [shown, more] = useSome(rows, 40, `${show}${words}`)
+  const predicted = usePredicted()
+  const [guess, setGuess] = useState(null)
+  const guessed = predicted.cards.find((c) => c.key === guess)
+  const expected = show === 'coming' ? predicted.cards.filter((c) => !words || `${c.name} ${c.lines.map((l) => l.product_name).join(' ')} ${fmtDay(c.delivery_date)}`.toLowerCase().includes(words)) : NONE
+  const both = expected.length ? [...rows, ...expected].sort((a, b) => a.delivery_date.localeCompare(b.delivery_date)) : rows
+  const [shown, more] = useSome(both, 40, `${show}${words}`)
   return (
     <>
       <Head title="All orders"><Tabs of="/orders" /></Head>
@@ -339,17 +365,28 @@ export function AllOrders() {
       </div>
       {show === 'unbilled' && <p className="muted mb">Stock left with shops, kept for reference. The money is on the shop's own orders.</p>}
       <Wait res={res} />
-      {res.data && !rows.length && <Empty art={<Icon name="orders" size={56} />} title={words ? 'No match' : 'Nothing here'} />}
-      {rows.length > 0 && <div className="panel"><ul className="rows">{shown.map((o) => (
+      {res.data && !both.length && <Empty art={<Icon name="orders" size={56} />} title={words ? 'No match' : 'Nothing here'} />}
+      {show === 'coming' && <PredictionStatus forecast={predicted.forecast} />}
+      {expected.length > 0 && <p className="predicted-key"><Tag tone="predict">Predicted</Tag><span>{`${plural(expected.length, 'delivery', 'deliveries')} expected, not ordered yet.`}</span></p>}
+      {both.length > 0 && <div className="panel"><ul className="rows">{shown.map((o) => (o.lines && o.key ? <PredictedRow key={o.key} card={o} onOpen={() => setGuess(o.key)} /> :
         <li key={o.id}><button type="button" className="rowhit" onClick={() => setOpen(o.id)}>
           <span className="odate"><b>{fmt(o.delivery_date, { day: 'numeric' })}</b>{fmt(o.delivery_date, { month: 'short' })}</span>
           <span className="grow"><b>{o.customer_name}</b><small>{orderWords(o)}</small></span>
           <span className="row wrap otags"><State o={o} /></span><span className="mono r" style={{ minWidth: 74 }}>{show === 'unbilled' || o.shop_stock ? '' : money(show === 'unpaid' ? o.balance_owed : o.total)}</span>
         </button>{o.status !== 'cancelled' && o.status !== 'draft' && <span className="hide-s"><Invoice o={o} small /></span>}</li>
       ))}</ul></div>}
+      {guessed && <PredictedSheet card={guessed} forecast={predicted.forecast} onClose={() => setGuess(null)} />}
       {more}
       {show === 'coming' && res.data && <p className="muted" style={{ marginTop: 12 }}>Standing orders carry on after {fmtDay(addDays(today, 27))}. See the Week page to look further ahead.</p>}
       {open && <OrderPanel id={open} onClose={() => setOpen(null)} />}
     </>
   )
+}
+
+function PredictionStatus({ forecast }) {
+  const message = forecast?.updating
+    ? forecastActivity(forecast)
+    : forecast?.state === 'unavailable' ? 'Predictions unavailable. Only orders and standing deliveries are shown.'
+    : forecast?.state === 'pending' ? 'Waiting for the first forecast.' : null
+  return message && <p className="predicted-key" role="status">{message}</p>
 }

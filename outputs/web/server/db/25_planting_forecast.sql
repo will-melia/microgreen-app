@@ -1,6 +1,8 @@
 alter table user_settings add column if not exists forecast_enabled boolean not null default false;
 alter table user_settings add column if not exists forecast_margin integer not null default 0 check (forecast_margin between 0 and 100);
 alter table user_settings add column if not exists forecast_days integer check (forecast_days between 7 and 42);
+-- what the farm last told the forecasting model; every run reuses it until it is changed (null = nothing)
+alter table user_settings add column if not exists forecast_instructions text check (char_length(forecast_instructions) <= 400);
 
 create table if not exists planting_forecast_runs (
   id bigint generated always as identity primary key,

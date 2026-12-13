@@ -3,6 +3,7 @@ import { scoped } from './auth/middleware.js'
 import { HttpError } from './auth/validate.js'
 import { body, date, f, id as idOf, int, num, oneOf, optDate, optId, text } from './input.js'
 import { parseFields } from './crud.js'
+import { forecastSettings, readPredictions } from './planting-forecast/store.js'
 import { loadSettings } from './settings.js'
 import { logLineCost, logPlantingCost } from './snapshots.js'
 import { PRODUCT_UNIT, addDays, dueDeliveries, makeRotaOrder, todayIso } from './rota.js'
@@ -195,6 +196,18 @@ router.post('/orders', async (req, res) => {
   if (there) return res.json({ ok: true, id: there, existing: true, order: await loadOrder(req.db, req.auth.userId, there) })
   const out = await req.db.tx(async (c) => {
     const settings = await loadSettings(c, req.auth.userId)
+    if (b.from_prediction === true) {
+      // Two tabs or an agent and a click can be confirming the same card. Recheck after the first commits.
+      const uid = req.auth.userId, today = todayIso()
+      await c.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`prediction:${uid}:${customerId}:${deliveryDate}`])
+      const current = settings.forecast_enabled
+        ? await readPredictions(c, uid, await forecastSettings(c, uid, settings, today), today, deliveryDate, deliveryDate)
+        : { rows: [] }
+      const expected = new Map(current.rows.filter((p) => p.customer_id === customerId).map((p) => [p.product_id, p.qty]))
+      if (lines.length !== expected.size || lines.some((l) => expected.get(l.product_id) !== l.qty_ordered || !expected.delete(l.product_id))) {
+        throw new HttpError(409, 'This prediction changed or was already confirmed. Check the latest orders.')
+      }
+    }
     const { rows: [o] } = await c.query(
       `insert into orders (user_id, customer_id, order_date, delivery_date, source, status, invoice_ref, invoiced_on, delivery_charge, notes, import_ref)
        values ($1,$2,$3,$4,'ad_hoc',$5,$6,$7,$8,$9,$10) returning id`,

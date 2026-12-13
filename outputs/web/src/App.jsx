@@ -17,6 +17,7 @@ import Pack from './Pack.jsx'
 import Paper from './Paper.jsx'
 import Products from './Products.jsx'
 import Seed from './Seed.jsx'
+import SeedRecord from './SeedRecord.jsx'
 import Setup from './Setup.jsx'
 import Standing from './Standing.jsx'
 import TestClock from './TestClock.jsx'
@@ -24,7 +25,7 @@ import Today from './Today.jsx'
 import Trays, { ToSow } from './Trays.jsx'
 import Trials from './Trials.jsx'
 import { Add } from './nav.jsx'
-import { keys, preloadAll, useResource } from './data.jsx'
+import { keys, preloadAll, useForecastUpdates, useResource } from './data.jsx'
 import { Messages, Sheet } from './kit.jsx'
 import { setCurrency } from './lib.js'
 
@@ -37,6 +38,7 @@ const MORE = PLACES.filter(([to]) => !['/', '/today', '/orders'].includes(to))  
 const OLD = { '/tray-log': '/trays', '/packing': '/orders/pack', '/sales': '/money', '/forecast': '/trays/to-sow', '/seed-batches': '/trays/seed', '/costs': '/money/costs', '/growing': '/crops', '/trials': '/crops/trials', '/settings': '/setup', '/farm-week': '/setup', '/farm-profile': '/setup' }
 
 function Shell({ user, signOut, reloadUser }) {
+  useForecastUpdates(user.id)
   const me = useResource(keys.me).data
   const currency = useResource(keys.settings).data?.settings.currency
   setCurrency(currency ?? 'GBP')
@@ -70,6 +72,7 @@ function Shell({ user, signOut, reloadUser }) {
               <Route path="/trays/to-sow" element={<ToSow />} />
               <Route path="/trays/history" element={<History />} />
               <Route path="/trays/seed" element={<Seed />} />
+              <Route path="/trays/seed/record" element={<SeedRecord />} />
               <Route path="/orders" element={<Orders />} />
               <Route path="/orders/pack" element={<Pack />} />
               <Route path="/orders/standing" element={<Standing />} />

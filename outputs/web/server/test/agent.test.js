@@ -4,7 +4,7 @@ import http from 'node:http'
 import { call, mkCatalogueCrop, mkUser, setup, teardown, url } from './helpers.js'
 import { TOOLS, runTool } from '../agent/tools.js'
 import { MEMORY_TOOLS } from '../agent/memory/tools.js'
-import { todayIso } from '../dates.js'
+import { addDays, todayIso } from '../dates.js'
 import { groupsPrompt, metaDefinitions } from '../agent/tools/toolbox.js'
 
 // The assistant's chat, against a pretend model service (no key, no money, no network).
@@ -22,6 +22,7 @@ before(async () => {
       const { messages, tool_choice: choice } = seen.body
       const question = messages.findLast((m) => m.role === 'user').content
       const lastMsg = messages.at(-1)
+      if (question === 'save then disconnect' && lastMsg.role === 'tool') return res.writeHead(503).end()
       if (/fail/.test(question)) return res.writeHead(500, { 'content-type': 'application/json' }).end('{"error":{"message":"boom"}}')
       res.writeHead(200, { 'content-type': 'text/event-stream' })
       const sse = (o) => res.write(`data: ${JSON.stringify(o)}\n\n`)
@@ -38,6 +39,16 @@ before(async () => {
       const run = (name, args) => ask('run_tool', { name, args })
       const prior = messages.filter((m) => m.role === 'tool')
       if (choice === 'none') words('Out of rounds.')
+      else if (question === 'save then disconnect') run('add_customer', { name: 'Hill Bakery' })
+      else if (question === 'delete duplicate') run('delete_customer', { customer: 'Duplicate Cafe' })
+      else if (question === 'add the orchard') {
+        if (prior.length) words('Done. Would you like me to add the customer now?')
+        else if (messages.at(-1).role === 'system') run('add_customer', { name: 'The Orchard' })
+        else words('Shall I go ahead?')
+      } else if (question === 'the orchard is taking next week off' || question === 'the orchard 8 jan') {
+        if (!prior.length) run('book_customer_holiday', { customer: 'The Orchard', first_day: todayIso(), last_day: addDays(todayIso(), 6) })
+        else words('The details of every delivery. '.repeat(14))
+      }
       else if (look && !prior.length) ask('find_tools', { query: 'look up customers' })
       else if (look && prior.length === 1) run('find_customers', { text: look[1] })
       else if (look) words('Found: ', lastMsg.content)
@@ -183,4 +194,62 @@ test('refuses empty or oversize questions, and turns a model failure into a plai
   const d = await r.json()
   assert.equal(d.ok, false); assert.doesNotMatch(d.error, /boom/)                    // the provider's words are not shown
   assert.equal((await call(u, 'GET', '/api/agent/nothing')).status, 404)
+})
+
+test('the chat resolves premature approval requests and keeps routine write replies short', async () => {
+  process.env.OPENROUTER_API_KEY = 'test-key'
+  const u = await mkUser('agent-direct')
+  const chat_id = 'direct'
+  const added = await ask(u, { message: 'add the orchard', chat_id })
+  assert.equal(await added.text(), 'Added The Orchard.')
+  assert.equal((await call(u, 'GET', '/api/customers')).items.length, 1)
+  const ambiguous = await ask(u, { message: 'the orchard 8 jan', chat_id })
+  assert.match(await ambiguous.text(), /haven’t changed anything/)
+  assert.equal((await call(u, 'GET', '/api/breaks')).items.length, 0)
+  const paused = await ask(u, { message: 'the orchard is taking next week off', chat_id })
+  assert.match(await paused.text(), /^Paused The Orchard until \d+ \w+ in Orders and the forecast\.$/)
+  assert.equal((await call(u, 'GET', '/api/breaks')).items.length, 1)
+})
+
+test('a single yes executes the saved action, while no retires it and a changed target is never deleted', async () => {
+  process.env.OPENROUTER_API_KEY = 'test-key'
+  const u = await mkUser('agent-approval')
+  const chat_id = 'approvals'
+  const customer = await call(u, 'POST', '/api/customers', { name: 'Duplicate Cafe' })
+  const propose = async () => (await ask(u, { chat_id, message: 'delete duplicate' })).text()
+  const reply = async (message, text) => (await ask(u, { chat_id, message, history: [{ role: 'assistant', text }] })).text()
+  const question = await propose()
+  assert.equal(question, 'Permanently delete Duplicate Cafe (no orders)?')
+  assert.equal(await reply('No', question), 'OK, left it alone.')
+  await reply('yes', question)
+  assert.equal((await call(u, 'GET', '/api/customers/' + customer.id)).status, 200)
+  await propose()
+  await call(u, 'PATCH', '/api/customers/' + customer.id, { name: 'Other Cafe' })
+  const replacement = await call(u, 'POST', '/api/customers', { name: 'Duplicate Cafe' })
+  assert.match(await reply('yes', question), /records changed/)
+  assert.equal((await call(u, 'GET', '/api/customers/' + replacement.id)).status, 200)
+  assert.equal(await propose(), question)
+  assert.match(await reply('Yes, go ahead', question), /Deleted Duplicate Cafe/)
+  assert.equal(bodies.length, 0)
+  assert.equal((await call(u, 'GET', '/api/customers/' + replacement.id)).status, 404)
+  assert.equal((await call(u, 'GET', '/api/customers/' + customer.id)).status, 200)
+})
+
+test('activity follows actual tools and stream failures end with an error', async () => {
+  const u = await mkUser('activity')
+  process.env.OPENROUTER_API_KEY = 'test-key'
+  const events = async (message) => {
+    bodies = []
+    const r = await fetch(url() + '/api/agent/chat', { method: 'POST', headers: {
+      'content-type': 'application/json', authorization: 'Bearer ' + u.token, accept: 'application/x-ndjson',
+    }, body: JSON.stringify({ message }) })
+    assert.match(r.headers.get('content-type'), /ndjson/)
+    return (await r.text()).trim().split('\n').map((line) => JSON.parse(line))
+  }
+  const answer = await events('look up zebra kitchen')
+  assert.deepEqual(answer.slice(0, -1), ['Checking farm records', 'Finding actions', 'Checking customers'].map((activity) => ({ activity })))
+  assert.match(answer.at(-1).reply, /^Found:/)
+  assert.match((await events('please fail')).at(-1).error, /service/)
+  const partial = await events('save then disconnect')
+  assert.match(partial.at(-1).reply, /Added[\s\S]*stopped before finishing/i)
 })

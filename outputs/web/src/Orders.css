@@ -7,6 +7,18 @@
 .ocard { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 10px; display: grid; gap: 7px; width: 100%; box-shadow: var(--lift); min-width: 0; }
 .ocard:hover { border-color: var(--deliver); } .ocard > b { line-height: 1.2; overflow-wrap: anywhere; font-weight: 720; }
 .ocard.planned { background: #fbfaf6; border: 1.5px dashed var(--line-2); box-shadow: none; } .ocard.planned:hover { border-color: var(--deliver); } .ocard.planned > .olines { opacity: .8; }
+.day > header .wtag { font-style: normal; align-self: center; } .day > header .icon-btn + .icon-btn { margin-left: 0; } .day > header .wtag ~ .icon-btn:first-of-type { margin-left: auto; }
+/* the weeks ahead on To sow */
+.coming-week { border-top: 1px solid var(--line); } .coming-week[open] { padding-bottom: 14px; } .coming-week > summary { cursor: pointer; list-style: none; } .coming-week > summary::-webkit-details-marker { display: none; }
+.coming-week h3 { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; min-height: 48px; } .coming-week h3 small { margin-left: auto; font-size: 13px; font-weight: 500; } .coming-week h3 > .i { width: 18px; height: 18px; transition: transform .15s; } .coming-week[open] h3 > .i { transform: rotate(180deg); }
+/* predicted by the forecast, not ordered: violet and dashed wherever it shows */
+.ocard.predicted { background: var(--predict-t); border: 2px dashed var(--predict); box-shadow: none; } .ocard.predicted:hover { border-style: solid; border-color: var(--predict); }
+.predicted-open { display: grid; gap: 7px; text-align: left; width: 100%; min-width: 0; color: inherit; } .predicted-open > b { line-height: 1.2; overflow-wrap: anywhere; font-weight: 720; }
+.predicted-sure { font-size: 12px; font-weight: 700; color: var(--predict); }
+.predicted-key { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: -4px 0 10px; color: var(--predict); font-weight: 650; font-size: 13.5px; }
+.rows > li.predicted-row { background: var(--predict-t); border-left: 4px solid var(--predict); padding-left: 8px; }
+.predicted-say { background: var(--predict-t); color: var(--predict); }
+.predicted-do { margin-left: auto; }
 .ocard.delivered { background: #fbfaf6; box-shadow: none; } .ocard.delivered > .olines { opacity: .6; }
 .olines { display: flex; flex-wrap: wrap; gap: 4px 8px; } .olines > span { display: inline-flex; align-items: center; gap: 2px; } .olines i { font: 500 15px var(--mono); }
 .ofoot { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; } .ofoot .mono { margin-right: auto; } .ofoot > .i { width: 16px; height: 16px; color: var(--sage); }

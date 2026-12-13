@@ -18,6 +18,7 @@ export default function Paper({ kind }) {
   const settingsR = useResource(keys.settings)
   const sold = useSoldProducts()
   const profile = useResource(keys.me).data
+  const logoR = useResource(keys.logo)
   const o = orderR.data?.order
   if (!o) return <div className="stack"><Wait res={orderR} /><p><Link to="/orders">Back to orders</Link></p></div>
 
@@ -34,13 +35,21 @@ export default function Paper({ kind }) {
   const span = 3 + (anyBack ? 1 : 0) + (short ? 1 : 0)
   const inside = (l) => sold(l.product_id)
   const bad = o.status === 'draft' || o.status === 'cancelled'
+  // who it is from, the same on the page and in the file
+  const logo = logoR.data?.logo
+  const sender = [
+    farm?.legalName !== farm?.name && farm?.legalName, farm?.addressLine1, farm?.addressLine2, farm?.town, farm?.county, farm?.postcode,
+    [farm?.phone, farm?.email, farm?.website].filter(Boolean).join(' · '),
+    invoice && farm?.vatNumber && `VAT number ${farm.vatNumber}`, invoice && farm?.companyNumber && `Company number ${farm.companyNumber}`,
+  ].filter(Boolean)
 
   // the same facts as the page below, as a file
-  const ready = invoice && !bad && !!o.invoice_ref && !!s && (!!c || customersR.data != null)
+  const ready = invoice && !bad && !!o.invoice_ref && !!s && !logoR.loading && (!!c || customersR.data != null)
   const fileName = invoiceFileName(o.invoice_ref, o.customer_name)
   const makeFile = () => new File([pdfBytes({
     title: 'Invoice',
-    from: [farm?.name || 'Your farm', ...[farm?.addressLine1, farm?.addressLine2, farm?.town, farm?.county, farm?.postcode].filter(Boolean), [farm?.phone, farm?.website].filter(Boolean).join(' · ')].filter(Boolean),
+    logo,
+    from: [farm?.name || 'Your farm', ...sender],
     meta: [['Number', o.invoice_ref], ...(issued ? [['Date', full(issued)]] : []), [done ? 'Delivered' : 'Delivery', full(o.delivery_date)], ...(due ? [['Pay by', full(due)]] : [])],
     toTitle: 'Invoice to',
     to: [o.customer_name, ...[c?.contact_name, c?.address_line1, c?.town, c?.postcode].filter(Boolean)],
@@ -80,9 +89,9 @@ export default function Paper({ kind }) {
       <article className="paper">
         <header>
           <div>
+            {logo && <img className="paper-logo" src={logo} alt="" />}
             <div className="paper-farm">{farm?.name || 'Your farm'}</div>
-            <div>{[farm?.addressLine1, farm?.addressLine2, farm?.town, farm?.county, farm?.postcode].filter(Boolean).map((x) => <div key={x}>{x}</div>)}</div>
-            <div>{[farm?.phone, farm?.website].filter(Boolean).join(' · ')}</div>
+            <div>{sender.map((x, i) => <div key={i}>{x}</div>)}</div>
           </div>
           <div className="r">
             <h1>{invoice ? 'Invoice' : 'Delivery note'}</h1>

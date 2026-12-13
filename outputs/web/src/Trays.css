@@ -14,6 +14,7 @@
 .tray .btn { margin-top: 9px; --c: var(--harvest); --t: var(--harvest-t); }
 .sow-days { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; align-items: start; margin-bottom: 16px; }
 .sow-days .now { border-color: var(--sow); }
+.sow-day + .sow-day { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; } .sow-day-head { display: flex; align-items: center; gap: 6px; min-height: 36px; } .sow-day-head h3 { margin: 0 auto 0 0; }
 .sow-list li { display: flex; align-items: center; gap: 10px; padding: 4px 0; } .sow-list .grow { flex: 1; min-width: 0; display: grid; justify-items: start; gap: 2px; } .sow-list b { font-weight: 700; line-height: 1.2; } .sow-list .mono { font-size: 19px; }
 .rows.tight > li { padding: 6px 0; } .rows.tight > li > .i { color: var(--warn); }
 @media (max-width: 760px) {      /* one line per crop, picture on the left */

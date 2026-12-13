@@ -47,6 +47,33 @@ describe('onboarding', () => {
     assert.equal((await call(u, 'PUT', '/api/onboarding/farm/notes', { aiNotes: 'x'.repeat(8001) })).status, 400)
   })
 
+  it('keeps what invoices need, and does not wipe it when those fields are not sent', async () => {
+    const u = await mkUser('inv')
+    const details = { legalName: 'Test Growers Ltd', email: 'Accounts@Example.test', vatNumber: 'GB 123 4567 89', companyNumber: '01234567' }
+    const saved = await call(u, 'PUT', '/api/onboarding/farm', { ...FARM, ...details })
+    assert.equal(saved.farm.email, 'accounts@example.test'); assert.equal(saved.farm.legalName, 'Test Growers Ltd')
+    const moved = await call(u, 'PUT', '/api/onboarding/farm', { ...FARM, town: 'Yeovil' })
+    assert.equal(moved.farm.vatNumber, 'GB 123 4567 89'); assert.equal(moved.farm.companyNumber, '01234567')
+    assert.equal((await call(u, 'PUT', '/api/onboarding/farm', { ...FARM, email: '' })).farm.email, null, 'sent empty clears it')
+    assert.equal((await call(u, 'PUT', '/api/onboarding/farm', { ...FARM, email: 'not an address' })).status, 400)
+  })
+
+  it('saves a JPEG logo, even before the farm details, and only for its owner', async () => {
+    const a = await mkUser('logo1'), b = await mkUser('logo2')
+    const logo = `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, ...new Array(40000).fill(1), 0xff, 0xd9]).toString('base64')}`      // over the usual 20kb body limit
+    assert.equal((await call(null, 'GET', '/api/onboarding/logo')).status, 401)
+    assert.equal((await call(a, 'PUT', '/api/onboarding/logo', { logo })).status, 200)
+    assert.equal((await call(a, 'GET', '/api/onboarding/logo')).logo, logo)
+    assert.equal((await call(b, 'GET', '/api/onboarding/logo')).logo, null)
+    for (const bad of ['data:image/svg+xml;base64,PHN2Zz4=', 'data:image/jpeg;base64,aGVsbG8=', 42, undefined]) {
+      assert.equal((await call(a, 'PUT', '/api/onboarding/logo', { logo: bad })).status, 400, String(bad))
+    }
+    const huge = `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, ...new Array(200000).fill(1), 0xff, 0xd9]).toString('base64')}`
+    assert.equal((await call(a, 'PUT', '/api/onboarding/logo', { logo: huge })).status, 400)
+    assert.equal((await call(a, 'PUT', '/api/onboarding/logo', { logo: null })).status, 200)
+    assert.equal((await call(a, 'GET', '/api/onboarding/logo')).logo, null)
+  })
+
   it('keeps farms separate: users only ever see and edit their own', async () => {
     const a = await mkUser('own1'), b = await mkUser('own2')
     await call(a, 'PUT', '/api/onboarding/farm', { ...FARM, name: 'A Farm' })
@@ -72,9 +99,10 @@ describe('onboarding', () => {
     const u = await mkUser('gone')
     await call(u, 'PUT', '/api/onboarding/farm', FARM)
     await call(u, 'PUT', '/api/onboarding/staff', { staff: [{ name: 'Sam' }] })
+    assert.equal((await call(u, 'PUT', '/api/onboarding/logo', { logo: `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64')}` })).status, 200)
     await call(u, 'POST', '/api/customers', { name: 'Doomed Customer' })
     await pool.query('delete from users where id=$1', [u.id])
-    for (const t of ['farm_profile', 'farm_staff', 'customers']) {
+    for (const t of ['farm_profile', 'farm_staff', 'farm_logo', 'customers']) {
       assert.equal((await pool.query(`select count(*)::int n from ${t} where user_id=$1`, [u.id])).rows[0].n, 0, t)
     }
   })

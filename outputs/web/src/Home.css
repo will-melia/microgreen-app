@@ -1,17 +1,18 @@
 /* Home: the assistant in the middle, then the week. */
 .home { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; max-width: 1180px; margin: 0 auto; }
 .home-top { display: grid; justify-items: center; text-align: center; gap: 6px; padding: clamp(14px, 5vh, 54px) 0 6px; }
-.home-mark { width: 52px; height: 52px; border-radius: 16px; display: grid; place-items: center; background: var(--acid-2); color: var(--sow); margin-bottom: 8px; } .home-mark .i { width: 28px; height: 28px; }
+/* The tree occupies the top 78% of the original logo, above the lettering. */
+.home-mark { width: 100px; height: 79px; object-fit: cover; object-position: center top; mix-blend-mode: multiply; margin-bottom: 8px; user-select: none; -webkit-user-drag: none; }
 .home-top h1 { font-size: clamp(28px, 3.4vw, 40px); letter-spacing: -.03em; }
 .home-ask { width: min(720px, 100%); margin-top: 18px; }
 .home-field { display: flex; align-items: flex-end; gap: 10px; padding: 12px 12px 12px 22px; background: #fff; border: 1.5px solid var(--line-2); border-radius: 28px; box-shadow: 0 6px 24px -10px rgb(48 54 47 / 22%); cursor: text; text-align: left; transition: border-color .12s, box-shadow .12s; }
 .home-field:focus-within { border-color: var(--sage); box-shadow: 0 10px 30px -10px rgb(48 54 47 / 32%); }
 .home-field textarea { flex: 1; min-width: 0; min-height: 0; resize: none; border: 0; outline: 0; box-shadow: none; background: none; padding: 10px 0; line-height: 1.45; font-size: 17px; max-height: 200px; }
 .home-field textarea:focus { border: 0; box-shadow: none; }
-.home-field textarea::placeholder { color: #8b9387; }
+.home-field textarea::placeholder { white-space: nowrap; text-overflow: ellipsis; color: #8b9387; }
 .home-field .agent-go { width: 44px; height: 44px; }
 .home-asks { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; width: min(820px, 100%); margin-top: 10px; }
-.home-asks button { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 15px; border: 1px solid var(--line-2); border-radius: 99px; background: #fff; color: var(--soft); font-weight: 650; font-size: 14px; }
+.home-asks button { white-space: nowrap; display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 15px; border: 1px solid var(--line-2); border-radius: 99px; background: #fff; color: var(--soft); font-weight: 650; font-size: 14px; }
 .home-asks button .i { width: 18px; height: 18px; color: var(--sage); }
 .home-asks button:hover { border-color: var(--sage); background: var(--acid-2); color: var(--ink); }
 

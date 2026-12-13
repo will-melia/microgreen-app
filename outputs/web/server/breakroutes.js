@@ -3,7 +3,7 @@ import { scoped } from './auth/middleware.js'
 import { HttpError } from './auth/validate.js'
 import { body, bool, date, id, optId, text } from './input.js'
 import { addDays, todayIso } from './dates.js'
-import { breakOn, loadBreaks, reconcileBreaks, settlePast, stopsGrowing, untouched } from './breaks.js'
+import { breakOn, loadBreaks, reconcileBreaks, settlePast, stopsGrowing } from './breaks.js'
 import { dueDeliveries, keepRotaOrders } from './rota.js'
 import { cuttingDays, cutWindow, onTheShelf } from './harvestplan.js'
 import { forecast } from './reports.js'
@@ -65,7 +65,7 @@ async function report(c, userId, b, deliveryBreak = b, after = null) {
   const only = b.customer_id
   const { rows: orders } = deliveryBreak.delivering ? await c.query(
     `select o.id, o.customer_id, cu.name as customer_name, o.delivery_date::text as date, o.status, o.held_status, o.break_choice, o.invoice_ref, o.source, o.follows_rota,
-            o.rota_date::text as rota_date, o.missed_at, o.shop_stock, t.total::float8 as total, t.amount_paid::float8 as paid, ${untouched('o')} as plain
+            o.rota_date::text as rota_date, o.missed_at, o.shop_stock, t.total::float8 as total, t.amount_paid::float8 as paid
        from orders o join customers cu on cu.id = o.customer_id and cu.user_id = o.user_id join order_totals t on t.order_id = o.id and t.user_id = o.user_id
       where o.user_id = $1 and o.delivery_date between $2::date and $3::date and ($4::bigint is null or o.customer_id = $4)
         and (o.status <> 'cancelled' or o.held_status is not null or o.break_choice = 'drop')

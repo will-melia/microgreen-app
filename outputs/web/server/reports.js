@@ -1,3 +1,4 @@
+import { cropThrough } from './planting-forecast/evidence.js'
 import { forecastSettings, readPredictions } from './planting-forecast/store.js'
 import { Router } from 'express'
 import { breakOn, loadBreaks, stopsGrowing } from './breaks.js'
@@ -7,7 +8,7 @@ import { date, int } from './input.js'
 import { loadSettings } from './settings.js'
 import { upToDate } from './automatic.js'
 import { loadMoves } from './days.js'
-import { addDays, cutDayOf, cutFor, cutsAhead, cuttingDays, harvestPlan, isoDow, latestOnOrBefore, onTheShelf, todayIso } from './harvestplan.js'
+import { addDays, cutDayOf, cutFor, cutsAhead, cuttingDays, harvestPlan, isCutDay, isoDow, latestOnOrBefore, onTheShelf, todayIso } from './harvestplan.js'
 import { cropFacts, cropNeeds, traysFor } from './needs.js'
 import { uncovered } from './shortfall.js'
 
@@ -213,31 +214,75 @@ function total(month, weeks) {
   }
 }
 
+function firstCutOfWeek(start, settings, moves) {
+  const cut = cuttingDays(settings)
+  return Array.from({ length: 7 }, (_, i) => addDays(start, i))
+    .find((d) => isCutDay(d, cut, moves)) ?? null
+}
+
+// Money uses calendar weeks. Hold back this week's sales until the first scheduled
+// cut, including one-off moves and closures. Leave orders and payment dates alone.
+async function moneyWindow(db, userId) {
+  const today = todayIso(), monday = mondayOf(today)
+  const settings = await loadSettings(db, userId)
+  const moves = await loadMoves(db, userId, 'harvest')
+  const firstHarvest = firstCutOfWeek(monday, settings, moves)
+  const to = firstHarvest && firstHarvest <= today ? today : addDays(monday, -1)
+  const { rows: [row] } = await db.query(
+    `select least(min(coalesce(booked_on, delivery_date)), $2::date)::text as first
+       from orders where user_id = $1 and status in ('confirmed', 'delivered')`, [userId, to])
+  return { from: mondayOf(row.first), to, firstHarvest, settings }
+}
+
 // The last N farm weeks, oldest first, and the months they add up to. This week has the sales so far and the cost of all the
 // trays that come ready in it. A month is the finished weeks that end in it. Weeks before costs are counted show sales only.
 router.get('/profit/weeks', upToDate, async (req, res) => {
   const n = req.query.weeks ? int(req.query.weeks, 'weeks', { min: 1, max: 53 }) : 13
   const userId = req.auth.userId
   const today = todayIso()
-  const weekEnd = weekEndDay(await loadSettings(req.db, userId))
+  const money = req.query.money === '1' ? await moneyWindow(req.db, userId) : null
+  const settings = money?.settings ?? await loadSettings(req.db, userId)
+  const weekEnd = weekEndDay(settings)
   const { rows: [{ counted_from }] } = await req.db.query(
     `select coalesce((select counted_from from cost_settings where user_id = $1),
                      (select min(sown_on) from plantings where user_id = $1))::text as counted_from`, [userId])
-  const last = endOfWeek(today, weekEnd)
+  let last = endOfWeek(today, money ? 7 : weekEnd)
+  // Home keeps the previous farm week in view until the first scheduled cut.
+  if (!money && req.query.home === '1') {
+    const moves = await loadMoves(req.db, userId, 'harvest')
+    const firstCut = firstCutOfWeek(addDays(last, -6), settings, moves)
+    if (!firstCut || firstCut > today) last = addDays(last, -7)
+  }
   const weeks = []
-  for (let i = n - 1; i >= 0; i--) {
-    const ends = addDays(last, -7 * i), start = addDays(ends, -6)
+  let first = addDays(last, -7 * n + 1)
+  const salesOnly = new Map()
+  if (money) {
+    first = counted_from && counted_from < money.from ? mondayOf(counted_from) : money.from
+    // Keep the comparison cards even for a brand new farm.
+    if (first > addDays(last, -13)) first = addDays(last, -13)
+    // Imported history can span years before costing began. Fetch it in one pass.
+    const { rows } = await req.db.query(
+      `select date_trunc('week', sales_date)::date::text as start, sum(total)::float8 as revenue, count(*)::int as orders
+         from order_totals where user_id = $1 and status in ('confirmed','delivered')
+          and sales_date <= $2::date and ($3::date is null or sales_date < $3::date)
+        group by 1`, [userId, money.to, counted_from && mondayOf(counted_from)])
+    for (const r of rows) salesOnly.set(r.start, r)
+  }
+  for (let start = first; start <= last; start = addDays(start, 7)) {
+    const ends = addDays(start, 6)
     const to = ends < today ? ends : today
-    const p = await profit(req.db, userId, start, ends, { weekEnd, salesTo: to })
     const counted = counted_from != null && ends >= counted_from
+    const p = money && !counted
+      ? { from: start, revenue: 0, orders: 0, ...salesOnly.get(start) }
+      : await profit(req.db, userId, start, ends, { weekEnd, salesTo: money && money.to < to ? money.to : to })
     weeks.push({ ...p, week_start: start, ends, to, complete: ends < today, ...(counted ? {} : { costs: null, profit: null }) })
   }
   // only months whose every week is in the list, plus this one
   const thisMonth = today.slice(0, 7)
   const months = [...new Set(weeks.map((w) => w.ends.slice(0, 7)))]
-    .filter((m) => m <= thisMonth && (m === thisMonth || addDays(weeks[0].ends, -7).slice(0, 7) < m))
+    .filter((m) => m <= thisMonth && (money || m === thisMonth || addDays(weeks[0].ends, -7).slice(0, 7) < m))
     .map((m) => total(m, weeks.filter((w) => w.complete && w.ends.startsWith(m))))
-  res.json({ ok: true, counted_from, weeks, months, month: months.find((m) => m.month === thisMonth) ?? total(thisMonth, []) })
+  res.json({ ok: true, counted_from, ...(money && { first_harvest: money.firstHarvest, sales_through: money.to }), weeks, months, month: months.find((m) => m.month === thisMonth) ?? total(thisMonth, []) })
 })
 
 // ---- weekly rota ---------------------------------------------------------------------------------------------------
@@ -290,10 +335,11 @@ router.get('/receivables', upToDate, async (req, res) => {
 // nothing delivered after `to` is counted, so orders still to come this week are not sales yet.
 // A 'receipt' line is a total with no item detail (imported history): it is money, but not a thing sold.
 router.get('/sales/weekly', upToDate, async (req, res) => {
-  const to = req.query.to ? date(req.query.to, 'to') : todayIso()
-  const from = req.query.from ? date(req.query.from, 'from') : addDays(to, -83)
+  const money = req.query.money === '1' ? await moneyWindow(req.db, req.auth.userId) : null
+  const to = money?.to ?? (req.query.to ? date(req.query.to, 'to') : todayIso())
+  const from = money?.from ?? (req.query.from ? date(req.query.from, 'from') : addDays(to, -83))
   if (from > to) throw new HttpError(400, 'from must not be after to.')
-  if (daysBetween(from, to) > 1100) throw new HttpError(400, 'Choose a range of three years or less.')
+  if (!money && daysBetween(from, to) > 1100) throw new HttpError(400, 'Choose a range of three years or less.')
   const params = [req.auth.userId, mondayOf(from), to]
   const sold = `o.user_id = $1 and o.status in ('confirmed', 'delivered') and coalesce(o.booked_on, o.delivery_date) between $2::date and $3::date`
   const byThing = (key, join) => req.db.query(
@@ -337,12 +383,13 @@ router.get('/sales/weekly', upToDate, async (req, res) => {
 // in unpriced_lines: their cost is missing, so profit for that customer is overstated by that much. The page groups weeks into
 // months / ranges itself, so changing the range there needs no new request.
 router.get('/sales/customers', upToDate, async (req, res) => {
-  const to = req.query.to ? date(req.query.to, 'to') : todayIso()
-  const from = req.query.from ? date(req.query.from, 'from') : addDays(to, -(365 * 2))
+  const money = req.query.money === '1' ? await moneyWindow(req.db, req.auth.userId) : null
+  const to = money?.to ?? (req.query.to ? date(req.query.to, 'to') : todayIso())
+  const from = money?.from ?? (req.query.from ? date(req.query.from, 'from') : addDays(to, -(365 * 2)))
   if (from > to) throw new HttpError(400, 'from must not be after to.')
-  if (daysBetween(from, to) > 1100) throw new HttpError(400, 'Choose a range of three years or less.')
+  if (!money && daysBetween(from, to) > 1100) throw new HttpError(400, 'Choose a range of three years or less.')
   const userId = req.auth.userId
-  const firstDay = (weekEndDay(await loadSettings(req.db, userId)) % 7) + 1        // weeks as on the profit chart
+  const firstDay = money ? 1 : (weekEndDay(await loadSettings(req.db, userId)) % 7) + 1        // weeks as on the profit chart
   const { rows } = await req.db.query(
     `with o as (
        select o.id, o.customer_id, o.delivery_charge,
@@ -424,6 +471,8 @@ export async function forecast(db, userId, from, to, { forBreak = null, includeU
     const { crop_id: cid, date: d, was, grams, customer_id, prediction, order_id } = n
     const days = crops.get(cid)?.days
     if (days == null) { note(missing.days_to_harvest, cid); continue }
+    // in a mix, the quicker greens stop being predicted before the slow ones do; what you added yourself always counts
+    if (prediction && !prediction.manual && d > cropThrough(settings, crops.get(cid), now)) continue
     const harvestBy = cutFor(d, cut, ahead, cutMoves)
     // the sowing day comes from your usual harvest days: moving a harvest for once does not move the sowing
     const sowFor = (delivery) => latestOnOrBefore(addDays(batchDay(cid, delivery, prediction), -Math.round(days)), crops.get(cid)?.sow_day ? [crops.get(cid).sow_day] : settings.planting_days)

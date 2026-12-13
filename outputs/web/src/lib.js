@@ -14,6 +14,14 @@ export const addDays = (iso, n) => { const d = new Date(`${iso}T00:00:00Z`); d.s
 export const daysBetween = (a, b) => Math.round((Date.parse(`${day10(b)}T00:00:00Z`) - Date.parse(`${day10(a)}T00:00:00Z`)) / 86400000)
 export const isoDow = (iso) => ((new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7) + 1                   // 1 = Monday ... 7 = Sunday
 export const mondayOf = (iso) => addDays(iso, 1 - isoDow(iso))
+// Rolling months, including the whole week at the boundary. Clamp to shorter months.
+export function moneyRangeStart(today, range) {
+  if (range === 'all') return '0001-01-01'
+  const [year, month, day] = today.split('-').map(Number)
+  const target = month - 1 - Number(range)
+  const last = new Date(Date.UTC(year, target + 1, 0)).getUTCDate()
+  return mondayOf(new Date(Date.UTC(year, target, Math.min(day, last) + 1)).toISOString().slice(0, 10))
+}
 export const day10 = (v) => (v ? String(v).slice(0, 10) : '')
 export const fmt = (iso, opts) => (iso ? new Date(`${day10(iso)}T00:00:00Z`).toLocaleDateString('en-GB', { timeZone: 'UTC', ...opts }) : '—')
 export const fmtDay = (iso) => fmt(iso, { weekday: 'short', day: 'numeric', month: 'short' })

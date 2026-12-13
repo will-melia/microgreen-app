@@ -6,13 +6,15 @@ import Icon from './art/icons.jsx'
 import { CropArt, TrayArt, shortName, useCropMap } from './art/art.jsx'
 import { CHANGES, keys, useResource, write } from './data.jsx'
 import { Btn, Chips, Empty, Err, Field, Head, More, Panel, Sheet, Stepper, Switch, Wait, When, ask, toast, tryTo, useSave } from './kit.jsx'
-import { NONE, addDays, dayName, daysBetween, fmt, fmtDay, fmtLong, fmtShort, grams, groupBy, isoToday, num, numOrNull, plural, sum, midDay } from './lib.js'
+import { NONE, addDays, dayName, daysBetween, fmt, fmtDay, fmtLong, fmtShort, grams, groupBy, isoToday, mondayOf, num, numOrNull, plural, sum, midDay } from './lib.js'
 import { Tabs, useAdd } from './nav.jsx'
 import MoveDay from './MoveDay.jsx'
 import { BreakBanner, HeldTrays, useEmptyFarm } from './Breaks.jsx'
 import { NO_WEIGHT, Weight, readWeight } from './Weight.jsx'
 import { WeekTag, useTags } from './WeekTag.jsx'
 import PlantingForecast from './PlantingForecast.jsx'
+import { weekWords } from './tags.js'
+import { draftForAssistant } from './agent.js'
 import './Trays.css'
 
 // The shelves, in the order the trays are grown (sown + growing days). Each tile is the tray as it looks today: covered while it is in the dark, then
@@ -97,6 +99,7 @@ export function TrayPanel({ g, planned, onClose }) {
   const tag = useTags()(g.crop_id, g.sown, g.due)
   const today = isoToday()
   const canSnip = g.parts?.[0]?.snipped_g !== undefined
+  const seedBatches = [...new Set((g.parts ?? []).map((p) => p.seed_batch_ref).filter(Boolean))].join(', ')
   const [mode, setMode] = useState(planned?.snip && !planned.whole ? 'snip' : 'harvest')
   const [cutG, setCutG] = useState(planned?.snip ?? '')
   const [n, setN] = useState(planned?.trays ?? (g.suggest || g.trays_remaining))
@@ -120,7 +123,7 @@ export function TrayPanel({ g, planned, onClose }) {
     if (ok) onClose()
   }
   return (
-    <Sheet tone={mode === 'harvest' ? 'harvest' : 'money'} title={shortName(g.crop_name)} sub={<><WeekTag tag={tag} /> {`Sown ${fmtDay(g.sown)} · day ${g.age}${g.total ? ` of ${g.total}` : ''}${g.due ? ` · normally ready ${fmtDay(g.due)}` : ''}`}</>} art={<CropArt crop={crop} size={48} />} onClose={onClose}
+    <Sheet tone={mode === 'harvest' ? 'harvest' : 'money'} title={shortName(g.crop_name)} sub={<><WeekTag tag={tag} /> {`Sown ${fmtDay(g.sown)} · day ${g.age}${g.total ? ` of ${g.total}` : ''}${g.due ? ` · normally ready ${fmtDay(g.due)}` : ''}${seedBatches ? ` · seed batch ${seedBatches}` : ''}`}</>} art={<CropArt crop={crop} size={48} />} onClose={onClose}
       foot={mode === 'snip' ? <Btn kind="tone" className="full" icon="harvest" disabled={!(cutG > 0) || on > today} onClick={go}>{on > today ? `Planned for ${fmtDay(on)}: record it then` : `Snip ${cutG > 0 ? grams(Number(cutG)) : ''}, the tray stays`}</Btn> : mode !== 'fix' && <Btn kind={mode === 'harvest' ? 'tone' : 'danger'} className="full" icon={mode === 'harvest' ? 'harvest' : 'trash'} disabled={!(n > 0) || future} onClick={go}>{future ? `Planned for ${fmtDay(on)}: record it then` : mode === 'harvest' ? (lost ? `Harvest ${Number(n) || 0} · throw away ${lost}` : `Harvest ${plural(Number(n) || 0, 'tray')}`) : `Throw away ${plural(Number(n) || 0, 'tray')}`}</Btn>}>
       <TrayArt crop={crop} grown={g.grown} covered={g.covered} className="big" />
       <Chips label="What to do" value={mode} onChange={setMode} options={[['harvest', 'Harvest', 'harvest'], ...(canSnip ? [['snip', 'Snip', 'harvest']] : []), ['bin', 'Throw away', 'trash'], ['fix', 'Change', 'edit']]} />
@@ -189,16 +192,18 @@ export function SowingForm({ p, onDone }) {
 }
 
 // ---- to sow --------------------------------------------------------------------------------------------------------
-/** What each gap needs, in plain words, and where to fix it. */
+/** What each gap needs, in plain words, where to fix it, and how the message to the assistant starts. */
 const GAPS = {
-  product_crops: ['/products', (m) => m.product_name, 'has no greens in it yet, so its orders are not counted'],
-  mix_components: ['/crops', (m) => m.crop_name, 'is a mix with no recipe, so its orders are not counted'],
-  days_to_harvest: ['/crops', (m) => m.crop_name, 'has no growing days, so there is no day to sow it'],
-  yield: ['/crops', (m) => m.crop_name, 'has no weighed harvest or estimate, so the number of trays is unknown'],
-  pack_weights: ['/products', (m) => m.crop_name, 'was ordered by the punnet with no weight, so it is not counted'],
+  product_crops: ['/products', (m) => m.product_name, 'has no greens in it yet, so its orders are not counted', (n) => `The ${n} contains `],
+  mix_components: ['/crops', (m) => m.crop_name, 'is a mix with no recipe, so its orders are not counted', (n) => `The ${n} mix is made of `],
+  days_to_harvest: ['/crops', (m) => m.crop_name, 'has no growing days, so there is no day to sow it', (n) => `The number of days to grow ${n} is `],
+  yield: ['/crops', (m) => m.crop_name, 'has no weighed harvest or estimate, so the number of trays is unknown', (n) => `One tray of ${n} gives about `],
+  pack_weights: ['/products', (m) => m.crop_name, 'was ordered by the punnet with no weight, so it is not counted', (n) => `A punnet of ${n} weighs `],
 }
 
-/** The next weeks of sowing, worked out from every order and standing order. */
+const SOW_AHEAD = 10                 // days of sowing shown, today included; the forecast looks only as far as these need (server: planting-forecast/evidence.js)
+
+/** What to sow in the next SOW_AHEAD days, worked out from orders, standing orders and the forecast. */
 export function ToSow() {
   const tagFor = useTags()
   const add = useAdd()
@@ -210,8 +215,8 @@ export function ToSow() {
   const showBreakdown = prediction.data?.settings.enabled
   const bags = useResource(keys.seed).data?.batches ?? NONE
   const today = isoToday()
-  const days = [...groupBy(rows, (r) => r.day)]
-  const soon = days.filter(([d]) => daysBetween(today, d) < 14), later = days.slice(soon.length)
+  const until = addDays(today, SOW_AHEAD - 1)
+  const weeks = [...groupBy([...groupBy(rows.filter((r) => r.day <= until), (r) => r.day)], ([d]) => mondayOf(d))]     // [monday, [[day, rows]]]
   // seed needed over the whole plan against what is in the bags
   const short = [...groupBy(rows.filter((r) => r.seed_g), (r) => r.crop_id).values()].map((g) => {
     const mine = bags.filter((b) => b.crop_id === g[0].crop_id && b.status !== 'IGNORED')
@@ -224,12 +229,12 @@ export function ToSow() {
   const gaps = Object.entries(missing ?? {}).flatMap(([k, list]) => (Array.isArray(list) ? list.map((m) => ({ k, m })) : []))
   return (
     <>
-      <Head title="To sow" sub={<span className="hide-s">Your sowing plan, six weeks ahead.</span>}><Tabs of="/trays" /></Head>
+      <Head title="To sow" sub={<span className="hide-s">What to sow in the next {SOW_AHEAD} days.</span>}><Tabs of="/trays" /></Head>
       <Wait res={res} />
       <BreakBanner from={today} to={addDays(today, 41)} />
       {guessed.length > 0 && <p className="say mb"><Icon name="note" /><span>Trays worked out from your estimated yields: {guessed.join(', ')}. Weigh a harvest and the real figure takes over.</span><Link to="/crops">Change</Link></p>}
       {short.length > 0 && <div className="short mb"><b><Icon name="bag" />Seed running out</b>{short.map((s) => <button key={s.crop_id} type="button" title={`${grams(s.left)} left, ${grams(s.need)} needed`} onClick={() => add('buy', { kind: 'seed', crop_id: s.crop_id })}><CropArt id={s.crop_id} size={26} />{shortName(s.crop_name)}<small>{midDay(s.out)}</small></button>)}</div>}
-      {res.data && !rows.length && <Empty art={<Icon name="sow" size={56} />} title="Nothing to sow">When an order or standing order needs trays, the sowing day shows up here by itself.</Empty>}
+      {res.data && !weeks.length && <Empty art={<Icon name="sow" size={56} />} title={`Nothing to sow in the next ${SOW_AHEAD} days`}>When an order or standing order needs trays, the sowing day shows up here by itself.</Empty>}
       {move && <MoveDay kind="sow" day={move} onClose={() => setMove(null)} />}
       {uncovered?.length > 0 && <More open label={`Orders nothing sown can cover (${uncovered.length})`}><ul className="rows tight">{uncovered.map((u) => (
         <li key={`${u.crop_id}${u.cut_on}`}><CropArt id={u.crop_id} size={34} />
@@ -237,21 +242,26 @@ export function ToSow() {
             <small>{[u.earlier ? `Sown ${fmtShort(u.earlier.sown_on)}: last cutting day ${fmtDay(u.earlier.last_cut_on)}.` : 'No earlier batch is free.',
               u.next ? `Next batch (sown ${fmtShort(u.next.sown_on)}) is ready ${fmtDay(u.next.ready_on)}.` : 'No later batch is sown.'].join(' ')}</small></span>
           <Link className="btn small" to={`/orders/pack?day=${u.deliveries[0]}`}>See orders</Link></li>))}</ul></More>}
-      {[soon, later].map((set, i) => { const cards = set.length > 0 && <div key={i} className="sow-days">
-        {set.map(([d, list]) => (
-          <Panel key={d} tone="sow" icon="sow" title={dayName(d)} className={d === today ? 'now' : ''}
-            aside={<span className="row" style={{ gap: 6 }}>{d === today ? <Btn className="small" kind="tone" icon="check" onClick={() => sow(list)}>All sown</Btn> : <span className="muted mono">{plural(sum(list, (r) => r.trays), 'tray')}</span>}<button type="button" className="icon-btn" onClick={() => setMove(d)}><Icon name="calendar" label={`Change the day: ${fmtDay(d)}`} /></button></span>}>
-            {list.some((r) => r.closed) && <p className="say warn"><Icon name="alert" />You are not sowing on {fmtDay(d)}. Move the day, sow early, or take it off.</p>}
-            <ul className="sow-list">{list.map((r) => <li key={r.crop_id}><button type="button" className="sow-why" onClick={() => setWhyKey(r.crop_id + '|' + r.day)} aria-label={`Why sow ${shortName(r.crop_name)}?`}>
-              <CropArt id={r.crop_id} size={40} /><span className="grow"><b>{shortName(r.crop_name)}</b><WeekTag tag={tagFor(r.crop_id, d)} before="For " />
-                {showBreakdown && <small>{sum(r.parts, (p) => p.confirmed_to_sow ?? 0)} confirmed · {sum(r.parts, (p) => p.expected_to_sow ?? 0)} expected · {sum(r.parts, (p) => p.spare_to_sow ?? 0)} spare</small>}</span>
-              <span className="mono">{r.trays}</span>
-            </button></li>)}</ul>
+      {weeks.length > 0 && <div className="sow-days">
+        {weeks.map(([monday, days]) => (
+          <Panel key={monday} tone="sow" icon="sow" title={`Week ${weekWords(monday)}`} className={days.some(([d]) => d === today) ? 'now' : ''}
+            aside={<span className="muted mono">{plural(sum(days.flatMap(([, list]) => list), (r) => r.trays), 'tray')}</span>}>
+            {days.map(([d, list]) => (
+              <div key={d} className="sow-day">
+                <div className="sow-day-head"><h3>{dayName(d)}</h3>{d === today && <Btn className="small" kind="tone" icon="check" onClick={() => sow(list)}>All sown</Btn>}<button type="button" className="icon-btn" onClick={() => setMove(d)}><Icon name="calendar" label={`Change the day: ${fmtDay(d)}`} /></button></div>
+                {list.some((r) => r.closed) && <p className="say warn"><Icon name="alert" />You are not sowing on {fmtDay(d)}. Move the day, sow early, or take it off.</p>}
+                <ul className="sow-list">{list.map((r) => <li key={r.crop_id}><button type="button" className="sow-why" onClick={() => setWhyKey(r.crop_id + '|' + r.day)} aria-label={`Why sow ${shortName(r.crop_name)}?`}>
+                  <CropArt id={r.crop_id} size={40} /><span className="grow"><b>{shortName(r.crop_name)}</b><WeekTag tag={tagFor(r.crop_id, d)} before="For " />
+                    {showBreakdown && <small>{sum(r.parts, (p) => p.confirmed_to_sow ?? 0)} confirmed · {sum(r.parts, (p) => p.expected_to_sow ?? 0)} expected · {sum(r.parts, (p) => p.spare_to_sow ?? 0)} spare</small>}</span>
+                  <span className="mono">{r.trays}</span>
+                </button></li>)}</ul>
+              </div>
+            ))}
           </Panel>
         ))}
-      </div>; return i && cards ? <More key="later" open={!soon.length || innerWidth > 760} label={`Later (${plural(set.length, 'sowing day')})`}>{cards}</More> : cards })}
+      </div>}
       {!uncovered && tooLate.length > 0 && <More label={`Too late to sow for (${tooLate.length})`}><ul className="rows tight">{tooLate.map((i) => <li key={`${i.crop_id}${i.sow_by}`}><CropArt id={i.crop_id} size={34} /><span className="grow"><b>{shortName(i.crop_name)}</b><small>{plural(i.trays_to_sow, 'tray')} short for {[...new Set(i.deliveries.map((x) => fmtDay(x.date)))].join(', ')}</small></span><small>needed sowing {fmtDay(i.sow_by)}</small></li>)}</ul></More>}
-      {gaps.length > 0 && <More open label={`Left out of the plan (${gaps.length})`}><ul className="rows tight">{gaps.map(({ k, m }, i) => <li key={i}><Icon name="alert" /><span className="grow"><b>{shortName(GAPS[k][1](m))}</b> {GAPS[k][2]}</span><Link className="btn small" to={GAPS[k][0]}>Fix</Link></li>)}</ul></More>}
+      {gaps.length > 0 && <More open label={`Left out of the plan (${gaps.length})`}><ul className="rows tight">{gaps.map(({ k, m }, i) => <li key={i}><Icon name="alert" /><span className="grow"><b>{shortName(GAPS[k][1](m))}</b> {GAPS[k][2]}</span><Link className="btn small" to={GAPS[k][0]} onClick={() => draftForAssistant(GAPS[k][3](GAPS[k][1](m)))}>Fix</Link></li>)}</ul></More>}
       <PlantingForecast resource={prediction} why={why} closeWhy={() => setWhyKey(null)} />
     </>
   )

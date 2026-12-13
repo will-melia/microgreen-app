@@ -1,3 +1,4 @@
+import { addDays } from '../../../dates.js'
 import { holidayOrderImpact } from '../../../breakroutes.js'
 import { inverse } from '../actions.js'
 import { bool, choice, date, id, list, name, object, text } from '../schema.js'
@@ -27,6 +28,16 @@ function impact(preview, args, prepared) {
   }
 }
 
+function savedHoliday(result, args, prepared, ctx) {
+  if (!prepared.customer) return `Saved ${describe(args)}.`
+  const date = (day) => new Date(day).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' })
+  const start = args.first_day > ctx.today ? ` from ${date(args.first_day)}` : ''
+  const reply = `Paused ${prepared.customer}${start} until ${date(addDays(args.last_day, 1))} in Orders and the forecast.`
+  const open = [...(result.decide ?? []).filter((o) => o.choice !== 'cancel'), ...(result.fixed ?? []).filter((o) => o.why !== 'delivered')]
+    .filter((o) => o.date >= ctx.today)
+  return open.length ? `${reply} Still booked on ${open.map((o) => date(o.date)).join(', ')}.` : reply
+}
+
 const make = (tool, method, path, summary, keywords, props, required) => write(group, tool, method, path, summary, keywords,
   object(props, required), async (a, ctx) => {
     const body = await references(without(a, 'id'), ctx, { customer: 'customer' })
@@ -39,8 +50,8 @@ const make = (tool, method, path, summary, keywords, props, required) => write(g
     if (snapshot) snapshot.expected_order_impact = JSON.stringify(holidayOrderImpact(before))
     const customer = next.customer_id ? (await ctx.get(`/api/customers/${next.customer_id}`)).item.name : undefined
     return { ...request(method, a.id ? `/breaks/${a.id}` : '/breaks', next), before: snapshot, customer }
-  }, (_r, a, p) => `Saved ${describe({ ...a, customer: p.customer })}.`,
-  { ask_first: true, impact, covers: ['POST /api/breaks/preview'],
+  }, savedHoliday,
+  { ask_first: tool !== 'book_customer_holiday', impact, covers: ['POST /api/breaks/preview'],
     undo: (r, _a, prepared) => prepared.before ? inverse('PUT', prepared.path, prepared.before)
       : !prepared.body.deliveries_start_again && r.id ? inverse('DELETE', `/api/breaks/${r.id}`) : null })
 
@@ -58,8 +69,8 @@ export default [
   },
   make('book_farm_holiday', 'POST', '/breaks', 'Book a farm holiday or days off.',
     ['holiday', 'time off', 'away', 'closed', 'vacation', 'shut', 'not working', 'book farm holiday', 'close the farm over Christmas'], { ...range, ...switches }, dates),
-  make('book_customer_holiday', 'POST', '/breaks', 'Book time off deliveries for a named customer.',
-    ['customer holiday', 'customer is away', 'stop deliveries while they are closed', 'pause a customer for a week'], { customer: name, ...range }, ['customer', ...dates]),
+  make('book_customer_holiday', 'POST', '/breaks', 'Pause customer orders and predictions until they return, including moved deliveries and drafts. Applies immediately.',
+    ['no orders till', 'no deliveries until', 'pause orders', 'customer holiday', 'customer is away', 'stop deliveries while they are closed', 'pause a customer for a week'], { customer: name, ...range }, ['customer', ...dates]),
   make('change_holiday', 'PUT', '/breaks/:id', 'Change the dates or details of an existing holiday.',
     ['change holiday dates', 'extend time off', 'edit booked holiday', 'move our break'], { id, customer: name, ...range, ...switches }, ['id', ...dates]),
   write(group, 'set_holiday_order_choices', 'POST', '/breaks/choices', 'Choose whether to keep, review or cancel orders during time off.',

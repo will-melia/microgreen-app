@@ -1,8 +1,8 @@
-import { authHeader } from './auth.jsx'
+import { authHeader, refreshOnce } from './auth.jsx'
 
 // The browser's side of the assistant. The server side is server/agent/chat.js; `page` tells it which page the question was asked on.
 //   request   { message, chat_id, page, history: [{ role: 'user' | 'assistant', text }] }   (history = the last few turns)
-//   answer    either a stream of plain text (content-type text/plain: each chunk is appended as it arrives)
+//   answer    newline-delimited JSON activity and reply events, or a stream of plain text (content-type text/plain: each chunk is appended as it arrives)
 //             or JSON { ok: true, reply } / { ok: false, error }
 //   402 with code 'tokens_required' means the balance is empty; 404 means the assistant is not switched on on this server.
 
@@ -11,18 +11,36 @@ export class AgentError extends Error {
 }
 
 /** Ask one question. `onText(textSoFar)` is called as the answer arrives. Resolves to the whole answer. */
-export async function askAgent({ message, chatId, page, history }, { onText, signal } = {}) {
+export async function askAgent({ message, chatId, page, history }, { onText, onActivity, signal } = {}) {
   let r
   try {
-    r = await fetch('/api/agent/chat', {
-      method: 'POST', signal, headers: { 'content-type': 'application/json', ...authHeader() },
+    const request = () => fetch('/api/agent/chat', {
+      method: 'POST', signal, headers: { accept: 'application/x-ndjson', 'content-type': 'application/json', ...authHeader() },
       body: JSON.stringify({ message, chat_id: chatId, page, history }),
     })
+    r = await request()
+    if (r.status === 401 && await refreshOnce()) r = await request()
   } catch (e) {
     if (e.name === 'AbortError') throw e
     throw new AgentError('I could not reach the server. Check your connection and try again.', 'offline')
   }
   const type = r.headers.get('content-type') ?? ''
+  if (r.ok && type.includes('application/x-ndjson')) {
+    const events = r.body.pipeThrough(new TextDecoderStream())
+    let buffer = ''
+    for await (const chunk of events) {
+      const lines = (buffer + chunk).split('\n')
+      buffer = lines.pop()
+      for (const line of lines) {
+        if (!line.trim()) continue
+        const event = JSON.parse(line)
+        if (event.error) throw new AgentError(event.error)
+        if (event.activity) onActivity?.(event.activity)
+        if (typeof event.reply === 'string') return event.reply
+      }
+    }
+    throw new AgentError('The connection ended early. Check any changes before trying again.')
+  }
   if (!r.ok || type.includes('json')) {
     const d = await r.json().catch(() => ({}))
     if (r.status === 404) throw new AgentError('The assistant is not switched on yet.', 'off')
@@ -47,3 +65,6 @@ export async function askAgent({ message, chatId, page, history }, { onText, sig
 
 /** Ask the assistant from anywhere (the Home page's box): the panel opens and sends the question. */
 export const askTheAssistant = (message) => window.dispatchEvent(new CustomEvent('agent:ask', { detail: { message } }))
+
+/** Open the panel with the start of a message in the box, for the person to finish and send. */
+export const draftForAssistant = (text) => window.dispatchEvent(new CustomEvent('agent:draft', { detail: { text } }))

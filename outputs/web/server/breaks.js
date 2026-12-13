@@ -1,8 +1,7 @@
 // Time off: a farm closure (customer_id null) or one customer away, first and last day included. The rules, in one place:
 //   - a standing delivery nobody has touched simply drops out for those days (rota_due leaves it out, so ones made later stay out too);
 //     orders already made are set aside, and come back by themselves when the break is removed or shortened
-//   - anything agreed by hand (a one-off, a changed or moved order) is never cancelled by itself: you keep it or decide later, and until
-//     you say "keep" it is not marked delivered by itself
+//   - customer pauses also hold open moved, edited and one-off orders. Farm closures leave these for review.
 //   - delivered, invoiced and paid orders are left exactly as they are
 //   - the weekly or fortnightly cycle runs on underneath, so deliveries resume in the right week
 import { todayIso } from './dates.js'
@@ -26,8 +25,8 @@ export const stopsGrowing = (b, sow, cut) =>
 export const inBreak = (o, day = `${o}.delivery_date`) => `exists (select 1 from breaks b where b.user_id = ${o}.user_id and b.delivering
   and (b.customer_id is null or b.customer_id = ${o}.customer_id) and ${day} between b.first_day and b.last_day)`
 
-/** A standing delivery as the app made it, nothing agreed or recorded on it: safe to set aside and bring back. */
-export const untouched = (o) => `(${o}.source = 'rota' and ${o}.follows_rota is not false and ${o}.delivery_date = ${o}.rota_date and not ${o}.shop_stock
+/** Preserve explicit decisions, shop drops, cut greens and financial records. */
+const canHold = (o) => `(not ${o}.shop_stock and ${o}.cut_crops is null
   and ${o}.invoice_ref is null and ${o}.break_choice is null
   and not exists (select 1 from order_payments p where p.order_id = ${o}.id and p.user_id = ${o}.user_id))`
 
@@ -36,7 +35,11 @@ export async function reconcileBreaks(c, userId) {
   const today = todayIso()
   await c.query(
     `update orders o set held_status = o.status, status = 'cancelled'
-      where o.user_id = $1 and o.status in ('draft','confirmed') and o.delivery_date >= $2::date and ${untouched('o')} and ${inBreak('o')}`, [userId, today])
+      where o.user_id = $1 and o.status in ('draft','confirmed') and o.delivery_date >= $2::date and ${canHold('o')}
+        and exists (select 1 from breaks b where b.user_id = o.user_id and b.delivering
+          and o.delivery_date between b.first_day and b.last_day
+          and (b.customer_id = o.customer_id or (b.customer_id is null and o.source = 'rota'
+            and o.follows_rota is not false and o.delivery_date = o.rota_date)))`, [userId, today])
   // no longer inside any break: back on, unless the customer has been paused meanwhile (then the pause holds it instead)
   await c.query(
     `update orders o set paused_status = o.held_status, held_status = null

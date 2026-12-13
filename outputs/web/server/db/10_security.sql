@@ -27,7 +27,7 @@ declare
   seq text;
   -- tables whose rows belong to exactly one user
   owned text[] := array[
-    'farm_profile','farm_staff','user_settings',
+    'farm_profile','farm_staff','farm_logo','user_settings',
     'growing_crops','planting_guide','plantings','harvests','discards','user_crop_stats',
     'cost_settings','cost_items','purchases','recipe_lines','equipment_assets','overheads',
     'seed_batches',

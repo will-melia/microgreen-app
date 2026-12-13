@@ -89,7 +89,7 @@ export function BuyForm({ kind = 'seed', crop_id = null, item_id = null, onClose
   const lastBuy = (id) => purchases.filter((p) => p.item_id === id).sort((a, b) => b.purchased_on.localeCompare(a.purchased_on) || b.id - a.id)[0]
   const start = (k, id) => {
     const b = k === 'seed' ? lastBag(id) : lastBuy(id)
-    return { size: b ? Number(b.bought_g ?? b.pack_size) || '' : '', cost: b ? Number(b.cost ?? b.price_paid) || '' : '', supplier: b?.supplier ?? '', on: isoToday(), used: '' }
+    return { size: b ? Number(b.bought_g ?? b.pack_size) || '' : '', cost: b ? Number(b.cost ?? b.price_paid) || '' : '', supplier: b?.supplier ?? '', on: isoToday(), used: '', batch: '' }
   }
   const [what, setWhat] = useState(kind)
   const [id, setId] = useState(kind === 'seed' ? crop_id : item_id)
@@ -101,13 +101,13 @@ export function BuyForm({ kind = 'seed', crop_id = null, item_id = null, onClose
   const crop = crops.find((c) => c.id === id), item = items.find((i) => i.id === id)
   const suppliers = [...new Set([...bags.map((b) => b.supplier), ...purchases.map((p) => p.supplier)].filter(Boolean))].sort()
   const unit = what === 'seed' ? 'g' : fresh ? fresh.unit : item?.unit
-  const ready = (what === 'seed' ? crop : item || fresh?.name) && Number(f.size) > 0 && f.cost !== ''
+  const ready = (what === 'seed' ? crop && f.batch.trim() : item || fresh?.name) && Number(f.size) > 0 && f.cost !== ''
   const each = ready ? Number(f.cost) / Number(f.size) : null
 
   const save = () => run(async () => {
     if (what === 'seed') {
-      // the bag names itself: crop and day, with a number when there are two
-      const base = `${shortName(crop.name)} ${f.on}`
+      // the bag is known by the number printed on it; a second bag with the same number gets "(2)"
+      const base = f.batch.trim()
       let ref = base
       for (let i = 2; bags.some((b) => b.batch_ref === ref); i++) ref = `${base} (${i})`
       const r = await write('/api/seed-batches', { body: { batch_ref: ref, crop_id: crop.id, crop_name: crop.name, supplier: f.supplier || null, purchased_on: f.on, bought_g: Number(f.size), cost: Number(f.cost), record_purchase: true } }, CHANGES.costs)
@@ -136,8 +136,9 @@ export function BuyForm({ kind = 'seed', crop_id = null, item_id = null, onClose
           {fresh && <><Field label="What is it?"><input type="text" value={fresh.name} onChange={(e) => setFresh({ ...fresh, name: e.target.value })} autoFocus /></Field>
             <div className="two"><Field label="Used for"><select value={fresh.category} onChange={(e) => setFresh({ ...fresh, category: e.target.value, unit: { packaging: 'each', label: 'each', compost: 'L' }[e.target.value] ?? fresh.unit })}><option value="packaging">Packaging</option><option value="label">Labels</option><option value="compost">Growing medium</option><option value="other">Other</option></select></Field>
               <Field label="Counted in"><select value={fresh.unit} onChange={(e) => setFresh({ ...fresh, unit: e.target.value })}><option value="each">each</option><option value="L">litres</option><option value="g">grams</option><option value="ml">ml</option><option value="m">metres</option></select></Field></div></>}
+          {what === 'seed' && <Field label="Batch number" hint="On the seed bag. Environmental health ask for it"><input type="text" maxLength={90} value={f.batch} onChange={set('batch')} autoFocus /></Field>}
           <div className="two">
-            <Field label={unit === 'each' ? 'How many in the pack' : 'How much'} suffix={unit === 'each' ? '' : unit}><input type="number" inputMode="decimal" step="any" min="0" value={f.size} onChange={set('size')} autoFocus={!fresh} /></Field>
+            <Field label={unit === 'each' ? 'How many in the pack' : 'How much'} suffix={unit === 'each' ? '' : unit}><input type="number" inputMode="decimal" step="any" min="0" value={f.size} onChange={set('size')} autoFocus={!fresh && what !== 'seed'} /></Field>
             <Field label={`What you paid (${moneySign()})`}><input type="number" inputMode="decimal" step="any" min="0" value={f.cost} onChange={set('cost')} /></Field>
           </div>
           <Field label="From"><input type="text" list="suppliers" value={f.supplier} onChange={set('supplier')} placeholder="Supplier" /></Field>

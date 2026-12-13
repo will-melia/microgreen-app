@@ -129,19 +129,20 @@ test('customer and farm dates, orders, payments, status, invoice number and undo
   assert.equal(ok(await call(u, 'GET', `/api/orders/${order.id}`)).order.status, 'confirmed')
 })
 
-test('holiday preview and confirmation list the actual deliveries affected', async () => {
+test('a customer pause holds orders immediately and can be undone', async () => {
   const u = await mkUser('tool-holiday')
-  const run = chat(u, 'holiday')
+  const run = chat(u, 'holiday', 'Pause Market Café for the day')
   const customer = ok(await run('add_customer', { name: 'Market Café' }))
   const product = ok(await run('add_product', { name: 'Chef Box', default_price: 5 }))
   const day = addDays(todayIso(), 4)
   const weekday = new Date(day + 'T00:00:00Z').getUTCDay() || 7
   ok(await run('start_standing_order', { customer: customer.id, weekday, valid_from: day, make_regular: true, lines: [{ product: product.id, qty: 2 }] }))
   const args = { customer: customer.id, first_day: day, last_day: day }
-  assert.match(proposed(await run('book_customer_holiday', args)).summary, /Market Café/)
-  assert.equal(ok(await call(u, 'GET', '/api/breaks')).items.length, 0)
-  ok(await chat(u, 'holiday', 'Yes, go ahead')('book_customer_holiday', args))
+  const paused = ok(await run('book_customer_holiday', args))
+  assert.equal(paused.dropped.length, 1)
   assert.equal(ok(await call(u, 'GET', '/api/breaks')).items.length, 1)
+  ok(await run('undo_last_action'))
+  assert.equal(ok(await call(u, 'GET', '/api/breaks')).items.length, 0)
 })
 
 test('validation returns a schema, records remain data and outsized output stays JSON', async () => {
@@ -301,7 +302,7 @@ test('standing orders, prospect status, holidays, moved days and packing agree w
   const weekday = new Date(day + 'T00:00:00Z').getUTCDay() || 7
   const customer = ok(await run('add_customer', { name: 'Tool Market', stage: 'researched', order_pattern: 'mixed' })).id
   ok(await run('move_customer_stage', { customer, stage: 'customer' }))
-  ok(await run('pause_customer', { customer }))
+  ok(await chat(u, randomUUID(), 'Pause Tool Market')('pause_customer', { customer }))
   assert.equal(ok(await call(u, 'GET', `/api/customers/${customer}`)).item.active, false)
   ok(await run('resume_customer', { customer }))
   assert.equal(ok(await call(u, 'GET', `/api/customers/${customer}`)).item.active, true)
@@ -327,8 +328,7 @@ test('standing orders, prospect status, holidays, moved days and packing agree w
   assert.ok(!ok(await call(u, 'GET', '/api/breaks')).items.some((row) => row.id === away))
   const holidayChat = 'standing-holiday'
   const args = { customer, first_day: day, last_day: day }
-  proposed(await chat(u, holidayChat, 'Customer is away')('book_customer_holiday', args))
-  ok(await chat(u, holidayChat, 'Yes')('book_customer_holiday', args))
+  ok(await chat(u, holidayChat, 'Customer is away')('book_customer_holiday', args))
   const choiceChat = 'choice-holiday'
   const cancel = { choices: [{ order_id: o.id, choice: 'cancel' }] }
   proposed(await chat(u, choiceChat, 'Cancel the order during the break')('set_holiday_order_choices', cancel))
@@ -458,4 +458,21 @@ test('setup and memory adapters preserve the existing records and behaviours', a
   assert.match(JSON.stringify(unarchived), /A note about leaf/)
   ok(await run('set_reminder', { action: 'add', text: 'Weigh the test bag' }))
   assert.ok((await as(u).q('select text from agent_reminders')).some(({ text }) => text === 'Weigh the test bag'))
+})
+
+test('a customer and day or question cannot authorise a write, even if the model tries', async () => {
+  const u = await mkUser('lookup-only')
+  const customer = ok(await chat(u)('add_customer', { name: 'Teals' })).id
+  for (const message of ['teals 8 jan', 'Teals 08/01', 'Teals January 8', 'why did you pause Teals?', 'do you think Teals will order 22']) {
+    const run = chat(u, randomUUID(), message)
+    for (const tool of ['book_customer_holiday', 'set_forecast_absence']) {
+      const args = { customer: 'Teals', first_day: todayIso(), last_day: addDays(todayIso(), 5) }
+      assert.match(refused(await run(tool, args)).error, /No change made/)
+    }
+    refused(await run('pause_customer', { customer }))
+    refused(await run('run_planting_forecast', { instructions: 'Skip Teals' }))
+    ok(await run('get_expected_orders', { customer: 'Teals' }))
+  }
+  assert.equal(ok(await call(u, 'GET', '/api/breaks')).items.length, 0)
+  assert.equal(ok(await call(u, 'GET', '/api/customers/' + customer)).item.active, true)
 })

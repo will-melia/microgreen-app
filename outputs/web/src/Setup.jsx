@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import Icon from './art/icons.jsx'
 import { shortName } from './art/art.jsx'
 import MoveDay from './MoveDay.jsx'
+import LogoPicker from './Logo.jsx'
 import { BreakList } from './Breaks.jsx'
 import { keys, useResource, write } from './data.jsx'
 import { Btn, Err, Field, Form, Head, Panel, Switch, Wait, toast, tryTo, useSave } from './kit.jsx'
@@ -19,7 +20,7 @@ export default function Setup({ user, signOut, reloadUser }) {
   const fresh = !me.farm
   return (
     <>
-      <Head title={fresh ? 'Welcome' : 'Setup'} sub={fresh ? 'Your farm’s name and address go on invoices. Fill these in and you are ready.' : null}><span className="muted">{user?.email}</span><Btn icon="signout" onClick={signOut}>Sign out</Btn></Head>
+      <Head title={fresh ? 'Welcome' : 'Setup'} sub={fresh ? 'Your farm’s details and logo go on invoices. Fill these in and you are ready.' : null}><span className="muted">{user?.email}</span><Btn icon="signout" onClick={signOut}>Sign out</Btn></Head>
       <div className="setup">
         <Farm farm={me.farm} />
         {!fresh && <Days s={s} />}
@@ -50,15 +51,19 @@ function Box({ title, icon, start, onSave, children, className, begin }) {
 
 function Farm({ farm }) {
   const navigate = useNavigate()
-  const start = { name: '', addressLine1: '', addressLine2: '', town: '', county: '', postcode: '', phone: '', website: '', ...Object.fromEntries(Object.entries(farm ?? {}).map(([k, v]) => [k, v ?? ''])) }
+  const start = { name: '', addressLine1: '', addressLine2: '', town: '', county: '', postcode: '', phone: '', website: '', legalName: '', email: '', vatNumber: '', companyNumber: '', ...Object.fromEntries(Object.entries(farm ?? {}).map(([k, v]) => [k, v ?? ''])) }
   return (
     <Box key={JSON.stringify(start)} title="Your farm" icon="house" start={start} begin={farm ? null : 'Save and start'} onSave={async (f) => { await write('/api/onboarding/farm', { method: 'PUT', body: f }, [keys.me]); if (!farm) navigate('/crops') }}>
       {(f, set) => <>
+        <LogoPicker />
         <Field label="Farm name"><input type="text" value={f.name} onChange={set('name')} required maxLength={120} autoFocus={!farm} /></Field>
+        <Field label="Your name or company name, if different" hint="A sole trader’s own name, or a limited company’s registered name."><input type="text" value={f.legalName} onChange={set('legalName')} maxLength={160} /></Field>
         <Field label="Address"><input type="text" value={f.addressLine1} onChange={set('addressLine1')} maxLength={120} autoComplete="address-line1" /></Field>
         {f.addressLine2 && <Field label="Address, second line"><input type="text" value={f.addressLine2} onChange={set('addressLine2')} maxLength={120} /></Field>}
         <div className="three"><Field label="Town"><input type="text" value={f.town} onChange={set('town')} maxLength={80} /></Field><Field label="County"><input type="text" value={f.county} onChange={set('county')} maxLength={80} /></Field><Field label="Postcode"><input type="text" value={f.postcode} onChange={set('postcode')} maxLength={12} /></Field></div>
         <div className="two"><Field label="Phone"><input type="tel" value={f.phone} onChange={set('phone')} maxLength={30} /></Field><Field label="Website"><input type="text" inputMode="url" value={f.website} onChange={set('website')} maxLength={200} /></Field></div>
+        <Field label="Email for invoices"><input type="email" value={f.email} onChange={set('email')} maxLength={254} autoComplete="email" /></Field>
+        <div className="two"><Field label="VAT number, if registered"><input type="text" value={f.vatNumber} onChange={set('vatNumber')} maxLength={20} /></Field><Field label="Company number, if limited"><input type="text" value={f.companyNumber} onChange={set('companyNumber')} maxLength={20} /></Field></div>
       </>}
     </Box>
   )
@@ -84,8 +89,6 @@ function Days({ s }) {
 
 function ForecastSettings({ s }) {
   const info = useResource(s.forecast_enabled ? keys.plantingForecast : null).data
-  const guide = useResource(keys.guide).data?.guide ?? NONE
-  const automaticDays = Math.min(42, Math.max(21, Math.ceil(Math.max(0, ...guide.map((crop) => crop.days_to_harvest ?? 0))) + 7))
   const start = { forecast_enabled: s.forecast_enabled, forecast_margin: s.forecast_margin, forecast_days: s.forecast_days ?? '' }
   const estimate = info?.settings.spare_per_week
   const suggestion = info?.margin_suggestion
@@ -95,11 +98,11 @@ function ForecastSettings({ s }) {
       <Switch on={f.forecast_enabled} onChange={() => setF({ ...f, forecast_enabled: !f.forecast_enabled })}>Predict orders</Switch>
       <div className="two">
         <Field label="Spare trays (%)"><input type="number" min="0" max="100" step="1" required value={f.forecast_margin} onChange={set('forecast_margin')} /></Field>
-        <Field label="How far ahead (days)"><input type="number" min="7" max="42" step="1" placeholder={String(automaticDays)} value={f.forecast_days} onChange={set('forecast_days')} /></Field>
+        <Field label="At most this far ahead (days)"><input type="number" min="7" max="42" step="1" placeholder="automatic" value={f.forecast_days} onChange={set('forecast_days')} /></Field>
       </div>
       <p className="muted">{Number(f.forecast_margin) && estimate != null && Number(f.forecast_margin) === s.forecast_margin
         ? `This adds about ${plural(estimate, 'spare tray')} across a forecast week.`
-        : `Adds ${Number(f.forecast_margin) || 0}% to expected demand before it is rounded to whole trays.`} Leave days blank to use {automaticDays} days for your current crops.</p>
+        : `Adds ${Number(f.forecast_margin) || 0}% to expected demand before it is rounded to whole trays.`} It only predicts as far as the last delivery your next sowing is for{info?.settings.days ? ` (${info.settings.days} days now)` : ''}; a number here can only shorten that.</p>
       {suggestion && <p>From {suggestion.weeks} weeks of checks, {suggestion.percentage}% would have covered {Math.round(suggestion.coverage * 100)}% of observed irregular demand.</p>}
     </>}
   </Box>

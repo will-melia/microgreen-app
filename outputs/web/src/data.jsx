@@ -83,6 +83,7 @@ export function clearData() {
 
 export const keys = {
   me: '/api/onboarding',
+  logo: '/api/onboarding/logo',
   crops: '/api/crops',
   customers: '/api/customers',
   customerSummary: '/api/customers/summary',
@@ -103,8 +104,8 @@ export const keys = {
   seed: '/api/seed-batches',
   settings: '/api/settings',
   salesCustomers: '/api/sales/customers',
-  salesWeekly: () => `/api/sales/weekly?from=${addDays(isoToday(), -(7 * 52))}`,
-  profitWeeks: '/api/profit/weeks?weeks=13',
+  salesWeekly: () => '/api/sales/weekly?money=1',
+  profitWeeks: '/api/profit/weeks?weeks=13&home=1',
   perTray: '/api/costs/per-tray',
   costItems: '/api/costs/items',
   purchases: '/api/costs/purchases',
@@ -116,6 +117,65 @@ export const keys = {
   // six weeks of deliveries: far enough ahead that everything to sow this week is in it, however slow the crop
   plantingForecast: '/api/planting-forecast',
   forecast: () => `/api/forecast?from=${isoToday()}&to=${addDays(isoToday(), 41)}&details=1`,
+}
+
+// One watcher for the whole signed-in app, including pages that only consume
+// the sowing plan. A run id catches even a run that finished between polls.
+// A revision catches edits and settings changes that reuse an existing run.
+export const forecastKeys = [keys.plantingForecast, '/api/forecast', keys.harvestPlan, '/api/reminders']
+
+export function useForecastUpdates(userId) {
+  useEffect(() => {
+    let previous, timer, stopped = false, reading = false
+    async function check() {
+      if (stopped || reading || document.hidden) return
+      reading = true
+      clearTimeout(timer)
+      try {
+        const next = await api('/api/planting-forecast/status')
+        if (!next.ok || stopped) return
+        const changed = previous && (previous.run_id !== next.run_id || previous.state !== next.state
+          || previous.revision !== next.revision || previous.updating !== next.updating)
+        const entry = store.get(keys.plantingForecast)
+        const forecast = entry?.data?.forecast
+        const missed = forecast && !next.updating && !next.interrupted && !inflight.has(keys.plantingForecast)
+          && (forecast.state !== next.state || (next.enabled && (forecast.run_id ?? null) !== next.run_id))
+        if (changed || missed) {
+          const inputsChanged = previous?.revision !== next.revision
+          invalidate(...forecastKeys, ...(inputsChanged ? [keys.settings, '/api/orders', keys.breaks, keys.rota] : []))
+        } else if (forecast && (next.updating || forecast.updating)) {
+          // Only the small progress indicator changes between published runs.
+          store.set(keys.plantingForecast, { ...entry, data: { ...entry.data, forecast: {
+            ...forecast, updating: next.updating, progress: next.progress,
+          } } })
+          emit()
+        }
+        previous = next
+      } catch { /* retry on reconnection */ }
+      finally {
+        reading = false
+        if (!stopped) timer = setTimeout(check, previous?.updating ? 1200 : 4000)
+      }
+    }
+    check()
+    document.addEventListener('visibilitychange', check)
+    window.addEventListener('online', check)
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', check)
+      window.removeEventListener('online', check)
+    }
+  }, [userId])
+}
+
+export function forecastActivity(forecast) {
+  const p = forecast?.progress
+  if (p?.phase === 'queued') return 'Forecast queued.'
+  if (p?.phase === 'predicting') return `Updating predictions · ${p.completed} of ${p.total} customers checked.`
+  if (p?.phase === 'checking') return 'Checking the latest farm records…'
+  if (p?.phase === 'saving') return 'Saving predictions…'
+  return 'Updating predictions…'
 }
 
 // What a change can move, so every number on every page stays right without anyone pressing refresh.
@@ -131,7 +191,7 @@ export const CHANGES = {
   crops: ['/api/planting-forecast', '/api/crops', '/api/guide', '/api/plantings', '/api/harvests', '/api/forecast', '/api/harvest-plan', '/api/costs', '/api/products', '/api/packing', '/api/orders', ...MONEY],
 }
 
-const preloadKeys = () => [keys.me, keys.crops, keys.settings, keys.orders, keys.forecast(), keys.harvestPlan, keys.dayMoves, keys.breaks, keys.plantings, keys.guide, keys.receivables, keys.customers, keys.products, keys.oneOffs,
+const preloadKeys = () => [keys.me, keys.logo, keys.crops, keys.settings, keys.orders, keys.forecast(), keys.harvestPlan, keys.dayMoves, keys.breaks, keys.plantings, keys.guide, keys.receivables, keys.customers, keys.products, keys.oneOffs,
   keys.rota, keys.seed, keys.yield, keys.harvests, keys.discards, keys.productCosts, keys.customerSummary, keys.salesCustomers, keys.salesWeekly(), keys.profitWeeks, keys.perTray,
   keys.costItems, keys.purchases, keys.recipes, keys.equipment, keys.overheads, keys.costSettings]
 

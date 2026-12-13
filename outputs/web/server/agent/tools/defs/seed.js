@@ -4,7 +4,7 @@ import { created, fields, read, references, request, simple, without, write } fr
 
 const group = 'seed'
 const settings = {
-  batch_ref: text(), crop: name, crop_name: text(), variety: text(), supplier: text(), product_url: text(), purchased_on: date,
+  batch_ref: text('The supplier’s batch (lot) number printed on the seed bag, needed for environmental health. Ask for it, never make one up. A second bag with the same number gets " (2)" after it.'), crop: name, crop_name: text(), variety: text(), supplier: text(), product_url: text(), purchased_on: date,
   bought_g: number, cost: number, tracking: choice('waiting', 'tracking', 'ignored'), purchase_id: id, start_used_on: date, end_used_on: date,
   seed_g_per_tray: number, used_before_g: number, notes: text(), record_purchase: bool,
 }
@@ -18,7 +18,7 @@ export default [
   read(group, 'list_seed_bags', '/seed-batches', 'List all seed batches, including previous weighings.',
     ['list seed batches', 'all seed bags', 'seed weighing history', 'which bags bought']),
   simple(group, 'add_seed_bag', 'POST', '/seed-batches', 'Add a seed bag and optionally record its purchase.',
-    ['add seed bag', 'bought a bag of seed', 'new seed batch', 'log bag of seeds'],
+    ['add seed bag', 'bought a bag of seed', 'new seed batch', 'log bag of seeds', 'seed batch number'],
     object(settings, ['batch_ref']), (_r, a) => `Added seed bag ${a.batch_ref}.`, bagFields,
     { undo: (r, a, p) => a.record_purchase ? null : created(r, a, p) }),
   write(group, 'edit_seed_bag', 'PATCH', '/seed-batches/:id', 'Update the details or tracking of a seed bag.',
@@ -48,5 +48,5 @@ export default [
   write(group, 'delete_seed_bag', 'DELETE', '/seed-batches/:id', 'Permanently delete a seed bag.',
     ['delete seed bag', 'remove seed batch', 'erase bag record', 'delete duplicate seed sack'],
     object({ bag: name }, ['bag']), async (a, ctx) => request('DELETE', await bagPath(a, ctx)), 'Deleted the seed bag.',
-    { ask_first: true, confirm: (a) => `Permanently delete seed bag ${a.bag}.` }),
+    { ask_first: true, confirm: (a) => `Permanently delete seed bag ${a.bag}. Anything sown from it loses its batch number in the seed record.` }),
 ]
