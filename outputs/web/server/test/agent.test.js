@@ -98,7 +98,7 @@ test('streams the answer as plain text, only the words, on the chosen model', as
   assert.match(r.headers.get('content-type'), /^text\/plain/)
   assert.equal(await r.text(), 'Hello from the **farm**.')                       // not the reasoning, not the keep-alive
   assert.equal(seen.auth, 'Bearer test-key')
-  assert.equal(seen.body.model, 'deepseek/deepseek-v4.1-flash')
+  assert.equal(seen.body.model, 'openai/gpt-6.1-terra')
   assert.deepEqual(seen.body.messages.slice(1).map((m) => m.role), ['user', 'assistant', 'user'])   // the "system" turn from the browser is dropped
   assert.equal(seen.body.provider.data_collection, 'deny')
   assert.equal(seen.body.session_id, 'c1')

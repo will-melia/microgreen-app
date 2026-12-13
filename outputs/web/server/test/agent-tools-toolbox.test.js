@@ -129,6 +129,52 @@ test('customer and farm dates, orders, payments, status, invoice number and undo
   assert.equal(ok(await call(u, 'GET', `/api/orders/${order.id}`)).order.status, 'confirmed')
 })
 
+test('a weekly order with no day named starts on a delivery day and reaches the orders', async () => {
+  const u = await mkUser('tool-noday')
+  ok(await call(u, 'PUT', '/api/settings', { delivery_days: [3, 4, 5] }))
+  const run = chat(u, 'noday', 'Dobbin Dog buys 11 large pro mix a week')
+  const customer = ok(await run('add_customer', { name: 'Dobbin Dog' })).id
+  const product = ok(await run('add_product', { name: 'Large Pro Mix', default_price: 5 })).id
+  const started = ok(await run('start_standing_order', { customer, valid_from: todayIso(), lines: [{ product, qty: 11 }] }))
+  const today = new Date(`${todayIso()}T00:00:00Z`).getUTCDay() || 7
+  const day = [3, 4, 5].find((d) => d > today) ?? 3
+  assert.match(started.message, new RegExp(`delivering on ${['Wednesday', 'Thursday', 'Friday'][day - 3]}s`))
+  const orders = ok(await call(u, 'GET', '/api/orders')).orders
+  assert.equal(orders.length, 4)
+
+  const second = ok(await run('add_product', { name: 'Small Pro Mix', default_price: 3 })).id
+  const other = [3, 4, 5].find((d) => d !== day)
+  const rota = () => call(u, 'GET', '/api/rota').then((r) => ok(r).items.map((l) => l.weekday))
+  await as(u).q('update customer_rota set weekday = $1', [other])
+  ok(await run('start_standing_order', { customer, valid_from: todayIso(), lines: [{ product: second, qty: 2 }] }))
+  assert.deepEqual(await rota(), [other, other])                // a day they already have is kept
+
+  ok(await call(u, 'PUT', '/api/settings', { delivery_days: [] }))
+  const nobody = ok(await run('add_customer', { name: 'No Day Cafe' })).id
+  assert.match(refused(await run('start_standing_order', { customer: nobody, valid_from: todayIso(), lines: [{ product, qty: 1 }] })).error, /which day/)
+})
+
+test('a weekly total is priced across the standing order, never as the price of one item', async () => {
+  const u = await mkUser('tool-total')
+  ok(await call(u, 'PUT', '/api/settings', { delivery_days: [3, 4, 5] }))
+  const run = chat(u, 'total', 'Dobbin Dog pays £900 a week')
+  const customer = ok(await run('add_customer', { name: 'Dobbin Dog' })).id
+  const product = ok(await run('add_product', { name: 'Large Pro Mix' })).id
+  ok(await run('start_standing_order', { customer, valid_from: todayIso(), lines: [{ product, qty: 11 }] }))
+  const orders = () => call(u, 'GET', '/api/orders').then((r) => ok(r).orders.map((o) => [o.status, Math.round(o.total * 100) / 100]))
+  const priced = ok(await run('set_total_price', { customer, total: 900, per: 'week' }))
+  assert.match(priced.message, /11 come to £900\.00 a week \(£81\.82 each\)/)
+  assert.deepEqual(await orders(), Array(4).fill(['confirmed', 900]))
+  ok(await run('set_total_price', { customer, total: 99, per: 'delivery' }))           // corrected the same day
+  assert.deepEqual(await orders(), Array(4).fill(['confirmed', 99]))
+  ok(await run('undo_last_action'))
+  assert.deepEqual(await orders(), Array(4).fill(['confirmed', 900]))
+
+  const other = ok(await run('add_product', { name: 'Small Pro Mix', default_price: 3 })).id
+  ok(await run('start_standing_order', { customer, valid_from: todayIso(), lines: [{ product: other, qty: 2 }] }))
+  assert.match(refused(await run('set_total_price', { customer, total: 950, per: 'week' })).error, /more than one product/)
+})
+
 test('a customer pause holds orders immediately and can be undone', async () => {
   const u = await mkUser('tool-holiday')
   const run = chat(u, 'holiday', 'Pause Market Café for the day')

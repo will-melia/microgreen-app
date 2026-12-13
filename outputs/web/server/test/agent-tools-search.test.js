@@ -4,6 +4,7 @@ import { all } from '../agent/tools/registry.js'
 import { findTools } from '../agent/tools/search.js'
 
 const jobs = {
+  set_total_price: ['Dobbin Dog pays £900 a week', 'weekly total price for a customer', 'set the price per delivery'],
   sow_trays: ['log 6 trays of radish sown today', 'I planted six trays of pea', 'started trays of sunflower yesterday'],
   record_harvest: ['weighed the cut and harvested trays yesterday', 'record trays cut for radish', 'log harvest from a full tray'],
   book_farm_holiday: ['book farm holiday from Christmas Eve', 'we are taking time off at Christmas', 'close the farm over Christmas'],

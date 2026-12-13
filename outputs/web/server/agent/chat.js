@@ -36,7 +36,7 @@ router.get('/agent/examples', async (req, res) => {
   res.json({ ok: true, day, hints: await exampleRequests.get(id) })
 })
 
-const MODEL = process.env.AGENT_MODEL || 'deepseek/deepseek-v4.1-flash'
+const MODEL = process.env.AGENT_MODEL || 'openai/gpt-6.1-terra'
 const MAX_HISTORY = 8                 // earlier turns sent along with a question
 const MAX_TURN = 1500                 // characters kept of each earlier turn
 const MAX_ROUNDS = 12                 // model calls for one question (each round can look several things up)
@@ -171,6 +171,7 @@ const labels = {
   set_forecast_absence: 'Updating forecast dates', book_customer_holiday: 'Booking time away',
   cancel_order: 'Cancelling an order', create_order: 'Creating an order', put_order_back: 'Restoring an order',
   mark_delivered: 'Recording delivery', add_customer: 'Adding a customer', add_product: 'Adding a product',
+  set_total_price: 'Setting the price', start_standing_order: 'Setting up the standing order',
   change_settings: 'Updating settings', sow_trays: 'Recording sowing', undo_last_action: 'Undoing a change',
 }
 
