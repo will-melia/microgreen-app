@@ -45,10 +45,12 @@ async function portal() {
 
 async function endpoint(url) {
   const had = (await stripeApi('GET', '/v1/webhook_endpoints', { limit: 100 })).data.find((w) => w.url === url)
-  if (had) {
+  if (had && !args.includes('--new-webhook')) {
     await stripeApi('POST', `/v1/webhook_endpoints/${had.id}`, { enabled_events: WEBHOOK_EVENTS })
     return { id: had.id, secret: null }
   }
+  // Stripe only shows a signing secret when the endpoint is made: to print one again, make the endpoint again.
+  if (had) await stripeApi('DELETE', `/v1/webhook_endpoints/${had.id}`)
   const w = await stripeApi('POST', '/v1/webhook_endpoints', { url, api_version: API_VERSION, enabled_events: WEBHOOK_EVENTS, description: `${APP_NAME} billing` })
   return { id: w.id, secret: w.secret }
 }

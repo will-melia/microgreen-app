@@ -34,7 +34,7 @@ esac
   mode=--live
 fi
 
-out=$(APP_ORIGIN="$url" STRIPE_SECRET_KEY="$key" node scripts/stripe_setup.js $mode "--webhook=$url/api/stripe/webhook")
+out=$(APP_ORIGIN="$url" STRIPE_SECRET_KEY="$key" node scripts/stripe_setup.js $mode --new-webhook "--webhook=$url/api/stripe/webhook")
 printf '%s\n' "$out" | grep -E '^(Stripe|Made|Found|Updated|The webhook)' || true   # never the secret lines
 { printf 'STRIPE_SECRET_KEY=%s\n' "$key"; printf '%s\n' "$out" | grep '^STRIPE_'; } | pbcopy
 
