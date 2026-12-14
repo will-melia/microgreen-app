@@ -39,7 +39,7 @@ printf '%s\n' "$out" | grep -E '^(Stripe|Made|Found|Updated|The webhook)' || tru
 { printf 'STRIPE_SECRET_KEY=%s\n' "$key"; printf '%s\n' "$out" | grep '^STRIPE_'; } | pbcopy
 
 echo
-echo "Copied. In Railway: tracker, Variables, Raw Editor, paste after the last line, Update Variables."
+echo "Copied. In Railway: tracker, Variables, Raw Editor. Delete any lines starting STRIPE_, paste, Update Variables."
 if ! printf '%s\n' "$out" | grep -q '^STRIPE_WEBHOOK_SECRET='; then
   echo "The webhook was already there, so also add STRIPE_WEBHOOK_SECRET from Stripe (Workbench, Webhooks, signing secret)."
 fi
