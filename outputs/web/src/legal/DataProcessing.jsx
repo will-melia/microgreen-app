@@ -49,6 +49,7 @@ export default function DataProcessing() {
         <p>You give us general permission to use these sub-processors:</p>
         <Terms rows={[
           [HOSTING.provider, `Hosting and the database, in ${HOSTING.country}.`],
+          ['Cloudflare', 'Passes requests to the app through the farm website. Its servers are in many countries.'],
           ['OpenRouter', 'Passes AI requests to model providers. United States.'],
           ['AI model providers chosen through OpenRouter', 'Run the AI model. Only providers that do not keep the data or train on it may be chosen. Locations vary. OpenRouter publishes its providers at openrouter.ai/providers.'],
         ]} />

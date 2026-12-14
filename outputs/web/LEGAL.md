@@ -46,7 +46,8 @@ Still to do:
 
 At the top of `src/legal/parts.jsx`:
 
-- `HOSTING.provider`, `HOSTING.country`, `HOSTING.backups` (for example "30 days"). Hosting is not chosen yet.
+- `HOSTING` was filled in on 14 December 2026: Railway, the Netherlands, 30 days. Check that the 30 days matches what you
+  actually keep, and accept Railway's and Cloudflare's data processing agreements.
 - `REGISTERED_IN`: only shown when `companyNumber` is set.
 
 ## Your to-dos

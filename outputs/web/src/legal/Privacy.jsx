@@ -60,6 +60,7 @@ export default function Privacy() {
       <Section title="Who we share it with">
         <Terms rows={[
           [HOSTING.provider, `Hosts the app and its database, in ${HOSTING.country}.`],
+          ['Cloudflare', 'Serves the farm website and passes your requests on to the app.'],
           ['Stripe', 'Takes payments. We give it your email address and an account reference. Stripe also uses some payment information for its own legal duties and to stop fraud, under its own privacy policy.'],
           ['Resend', 'Sends our account emails.'],
           ['OpenRouter and AI model providers', 'Run the AI features.'],

@@ -56,7 +56,6 @@ version 18; the Mac has 14). It keeps 30 days in `~/microgreen-backups`.
 ## Before anyone else joins
 
 - Set a monthly spending limit on the key in OpenRouter.
-- Fill in `HOSTING` in `src/legal/parts.jsx` (Railway, the Netherlands, how long backups are kept).
 - Add your street address in `shared/company.js`, and see `LEGAL.md`.
 - Payments are off until `sh scripts/stripe_live.sh` has been run and its lines added to `tracker` (see `STRIPE.md`).
 - Invite a farm from the Mac:

@@ -4,11 +4,11 @@ import { APP_NAME } from '../../shared/app.js'
 import { COMPANY } from '../../shared/company.js'
 import { LEGAL_VERSION } from '../../shared/legal.js'
 
-// Where the app is hosted. FILL THESE IN once a host is chosen (see LEGAL.md).
+// Where the app is hosted. `backups` is the longest a copy is kept (scripts/backup.sh keeps 30 days).
 export const HOSTING = {
-  provider: '[HOSTING PROVIDER]',
-  country: '[HOSTING COUNTRY]',
-  backups: '[HOW LONG BACKUPS ARE KEPT]',
+  provider: 'Railway',
+  country: 'the Netherlands',
+  backups: '30 days',
 }
 // Only shown for a limited company (COMPANY.companyNumber filled in).
 const REGISTERED_IN = '[WHERE THE COMPANY IS REGISTERED]'
