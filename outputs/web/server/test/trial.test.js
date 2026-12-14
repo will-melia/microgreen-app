@@ -70,6 +70,49 @@ test('trays already growing when you join use nothing', async () => {
   assert.equal((await used(u)).trays.used, 0)
 })
 
+const age = (u) => pool.query("update trial_sowings set logged_at = logged_at - interval '25 hours' where user_id = $1", [u.id])
+const joinedDaysAgo = (u, n) => pool.query("update users set created_at = now() - make_interval(days => $2) where id = $1", [u.id, n])
+const daysAgo = async (n) => (await one('select (current_date - $1::int)::text as d', [n])).d
+
+test('deleting or cutting old sowings does not hand trays back; a fresh mistake does', async () => {
+  const u = await mkUser('kept', { plan: 'trial' }), d = await today()
+  const first = await sow(u, 100, d)
+  await age(u)
+  assert.equal((await call(u, 'PATCH', `/api/plantings/${first.id}`, { trays: 10 })).status, 200)
+  assert.equal((await used(u)).trays.used, 100)
+  assert.equal((await call(u, 'DELETE', `/api/plantings/${first.id}`)).status, 200)
+  assert.equal((await used(u)).trays.used, 100)
+  assert.equal((await sow(u, 51, d)).code, 'trial_limit')
+
+  const slip = await sow(u, 50, d)                                   // logged just now, so it can be undone
+  assert.equal((await used(u)).trays.used, 150)
+  assert.equal((await call(u, 'DELETE', `/api/plantings/${slip.id}`)).status, 200)
+  assert.equal((await used(u)).trays.used, 100)
+})
+
+test('adding to an old sowing and taking it off again only gives back the new trays', async () => {
+  const u = await mkUser('topup', { plan: 'trial' }), d = await today()
+  const first = await sow(u, 40, d)
+  await age(u)
+  await sow(u, 5, d)                                                 // the same sowing: joins the row
+  await call(u, 'PATCH', `/api/plantings/${first.id}`, { trays: 1 })
+  assert.equal((await used(u)).trays.used, 40)
+})
+
+test('dating a sowing before sign-up only counts as already growing in the first week', async () => {
+  const late = await mkUser('late', { plan: 'trial' })
+  await joinedDaysAgo(late, 10)
+  assert.equal((await sow(late, 20, await daysAgo(15))).status, 201)
+  assert.equal((await used(late)).trays.used, 20)
+  assert.equal((await sow(late, 131, await daysAgo(15))).code, 'trial_limit')
+
+  const early = await mkUser('redated', { plan: 'trial' })
+  const growing = await sow(early, 400, await daysAgo(3))
+  assert.equal((await used(early)).trays.used, 0)
+  const moved = await call(early, 'PATCH', `/api/plantings/${growing.id}`, { sown_on: await today() })
+  assert.equal(moved.code, 'trial_limit')                            // 400 new trays is over the trial
+})
+
 test('trial orders: counted once at delivery or invoice, the one over the limit is refused', async () => {
   const u = await mkUser('orders', { plan: 'trial' }), c = await customer(u)
   for (let i = 0; i < TRIAL.orders; i++) await deliver(await order(u, c))
@@ -138,4 +181,5 @@ test('deleting an account with sowings and counted orders works', async () => {
   await deliver(await order(u, c))
   await pool.query('delete from users where id = $1', [u.id])
   assert.equal((await one('select count(*)::int as n from trial_orders where user_id = $1', [u.id])).n, 0)
+  assert.equal((await one('select count(*)::int as n from trial_sowings where user_id = $1', [u.id])).n, 0)
 })

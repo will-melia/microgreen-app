@@ -36,19 +36,86 @@ create or replace function signed_up_on(p_user uuid) returns date language sql s
   select (created_at at time zone 'Europe/London')::date from users where id = p_user
 $$;
 
--- Trays logged as sown since sign-up. Trays already growing when the farm joined (dated earlier) use nothing.
+-- The trays a trial has used are written down here as they are logged, so deleting or re-dating a sowing later cannot
+-- hand them back. A mistake can still be put right: trays logged in the last 24 hours come back when corrected or undone.
+-- Trays already growing when the farm joined use nothing, if entered in the first week with a date before sign-up.
+create or replace function trial_correction_window() returns interval language sql immutable as $$ select interval '24 hours' $$;
+create or replace function trial_opening_window() returns interval language sql immutable as $$ select interval '7 days' $$;
+
+do $$ begin
+  if to_regclass('public.trial_sowings') is null then
+    create table trial_sowings (
+      id          bigserial primary key,
+      user_id     uuid not null references users(id) on delete cascade,
+      planting_id bigint not null,
+      trays       integer not null check (trays >= 0),
+      opening     boolean not null default false,    -- was already growing at sign-up; used nothing
+      logged_at   timestamptz not null default now()
+    );
+    create index trial_sowings_user_idx on trial_sowings (user_id, planting_id);
+    -- farms already on trial when this arrived keep the count they had
+    insert into trial_sowings (user_id, planting_id, trays, opening, logged_at)
+      select p.user_id, p.id,
+             case when p.sown_on >= (u.created_at at time zone 'Europe/London')::date then p.trays else 0 end,
+             p.sown_on < (u.created_at at time zone 'Europe/London')::date,
+             now() - interval '2 days'
+        from plantings p join users u on u.id = p.user_id
+       where u.role = 'member' and not exists (select 1 from subscriptions s where s.user_id = u.id);
+  end if;
+end $$;
+
 create or replace function trial_trays_used(p_user uuid) returns integer language sql stable security definer set search_path = public as $$
-  select coalesce(sum(trays), 0)::int from plantings where user_id = p_user and sown_on >= signed_up_on(p_user)
+  select coalesce(sum(trays), 0)::int from trial_sowings where user_id = p_user
 $$;
 
-create or replace function trial_check_trays() returns trigger language plpgsql security definer set search_path = public as $$
-declare used int; added int;
+-- hand back up to p_trays of what was logged for this sowing inside the correction window, newest first
+create or replace function trial_give_back(p_user uuid, p_planting bigint, p_trays integer) returns void language plpgsql security definer set search_path = public as $$
+declare r record; remaining integer := p_trays;
 begin
-  if not on_trial(new.user_id) or new.sown_on < signed_up_on(new.user_id) then return new; end if;
-  added := new.trays;
-  if tg_op = 'UPDATE' and old.sown_on >= signed_up_on(new.user_id) then added := new.trays - old.trays; end if;
-  if added <= 0 then return new; end if;                       -- putting a mistake right is always allowed
+  for r in select id, trays from trial_sowings
+            where user_id = p_user and planting_id = p_planting and trays > 0 and logged_at > now() - trial_correction_window()
+            order by logged_at desc, id desc for update loop
+    exit when remaining <= 0;
+    update trial_sowings set trays = trays - least(r.trays, remaining) where id = r.id;
+    remaining := remaining - r.trays;
+  end loop;
+end $$;
+
+create or replace function trial_check_trays() returns trigger language plpgsql security definer set search_path = public as $$
+declare joined date; free boolean; used int; added int := 0;
+begin
+  if tg_op = 'DELETE' then
+    perform trial_give_back(old.user_id, old.id, old.trays);
+    return old;
+  end if;
+  if not on_trial(new.user_id) then return new; end if;
   perform pg_advisory_xact_lock(hashtextextended(new.user_id::text, 729));
+  joined := signed_up_on(new.user_id);
+  free := new.sown_on < joined and exists (select 1 from users where id = new.user_id and now() < created_at + trial_opening_window());
+
+  if tg_op = 'INSERT' then
+    if free then
+      insert into trial_sowings (user_id, planting_id, trays, opening) values (new.user_id, new.id, 0, true);
+    else
+      added := new.trays;
+    end if;
+  elsif old.sown_on < joined and new.sown_on >= joined
+        and exists (select 1 from trial_sowings where user_id = new.user_id and planting_id = new.id and opening) then
+    -- entered as already growing, then re-dated to after sign-up: it was a new sowing all along
+    delete from trial_sowings where user_id = new.user_id and planting_id = new.id and opening;
+    added := new.trays - (select coalesce(sum(trays), 0)::int from trial_sowings where user_id = new.user_id and planting_id = new.id);
+  elsif free and old.sown_on >= joined then
+    -- a date put right in the first week: it was already growing
+    perform trial_give_back(new.user_id, new.id, old.trays);
+    insert into trial_sowings (user_id, planting_id, trays, opening) values (new.user_id, new.id, 0, true);
+  elsif new.trays < old.trays then
+    perform trial_give_back(new.user_id, new.id, old.trays - new.trays);
+  elsif not free then
+    added := new.trays - old.trays;
+  end if;
+
+  if added <= 0 then return new; end if;                       -- putting a mistake right is always allowed
+  insert into trial_sowings (user_id, planting_id, trays) values (new.user_id, new.id, added);
   used := trial_trays_used(new.user_id);
   if used > trial_max_trays() then
     raise exception 'The free trial covers % trays and you have % left. Upgrade to carry on sowing.',
@@ -58,6 +125,8 @@ begin
 end $$;
 drop trigger if exists trial_trays on plantings;
 create trigger trial_trays after insert or update of trays, sown_on on plantings for each row execute function trial_check_trays();
+drop trigger if exists trial_trays_gone on plantings;
+create trigger trial_trays_gone after delete on plantings for each row execute function trial_check_trays();
 
 create or replace function trial_check_order() returns trigger language plpgsql security definer set search_path = public as $$
 declare past boolean;
@@ -79,4 +148,4 @@ end $$;
 drop trigger if exists trial_order on orders;
 create trigger trial_order after insert or update of status, invoice_ref on orders for each row execute function trial_check_order();
 
-revoke all on function on_trial(uuid), signed_up_on(uuid), trial_trays_used(uuid) from public;
+revoke all on function on_trial(uuid), signed_up_on(uuid), trial_trays_used(uuid), trial_give_back(uuid, bigint, integer) from public;

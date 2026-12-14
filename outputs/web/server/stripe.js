@@ -115,7 +115,7 @@ async function ensureCustomer(c, user) {
     await c.query('delete from stripe_customers where customer_id = $1', [had])
   }
   const { livemode } = stripeConfig()
-  const made = await stripeApi('POST', '/v1/customers', { email: user.email, metadata: { traywise_user_id: user.id } },
+  const made = await stripeApi('POST', '/v1/customers', { email: user.email, metadata: { microgreen_user_id: user.id } },
     { idempotencyKey: `customer-${user.id}-${livemode ? 'live' : 'test'}${had ? `-after-${had}` : ''}` })
   await c.query('insert into stripe_customers (user_id, livemode, customer_id) values ($1,$2,$3)', [user.id, livemode, made.id])
   return made.id
@@ -154,7 +154,7 @@ export async function syncFarm(c, userId) {
     return { ...out, change: 'unpaid', review: [`Stripe no longer has the customer ${customer}.`] }
   }
   // Ours: made by this app's Checkout for this farm, or on the app's price.
-  subs = subs.filter((s) => s.metadata?.traywise_user_id === userId || s.items?.data?.some((i) => i.price?.id === priceId))
+  subs = subs.filter((s) => s.metadata?.microgreen_user_id === userId || s.items?.data?.some((i) => i.price?.id === priceId))
     .sort((a, b) => b.created - a.created)
   const live = subs.filter((s) => LIVE.has(s.status))
   out.live = live.length > 0
@@ -290,8 +290,8 @@ export async function startCheckout(user) {
         mode: 'subscription',
         customer: first.customer,
         client_reference_id: user.id,
-        metadata: { traywise_user_id: user.id },
-        subscription_data: { metadata: { traywise_user_id: user.id } },
+        metadata: { microgreen_user_id: user.id },
+        subscription_data: { metadata: { microgreen_user_id: user.id } },
         line_items: [{ price: priceId, quantity: 1 }],
         success_url: `${config.appOrigin}/setup/billing?checkout=success`,
         cancel_url: `${config.appOrigin}/setup/billing?checkout=cancelled`,

@@ -8,8 +8,8 @@ import { pool } from '../server/db.js'
 import { API_VERSION, WEBHOOK_EVENTS, stripeApi, stripeConfig } from '../server/stripe.js'
 import { APP_NAME, PRICE_GBP_MONTH } from '../shared/app.js'
 
-const LOOKUP = 'traywise_monthly_gbp'
-const TAG = { app: 'traywise' }
+const LOOKUP = 'microgreen_monthly_gbp'
+const TAG = { app: 'microgreen_app' }
 const args = process.argv.slice(2)
 const webhook = args.find((a) => a.startsWith('--webhook='))?.slice('--webhook='.length)
 

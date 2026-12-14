@@ -5,7 +5,7 @@ import { as, asUser, mkCatalogueCrop, mkUser, pool, setup, teardown } from './he
 // The database itself keeps users apart (row-level security), independent of whether a route remembers its own filter.
 // Tables that hold sign-in / account data, not farm data: the app role has no access to these at all.
 const AUTH_TABLES = ['users', 'oauth_identities', 'refresh_tokens', 'invites', 'password_resets', 'audit_log', 'registrations', 'subscriptions', 'token_ledger',
-  'stripe_customers', 'stripe_checkouts', 'stripe_events', 'legal_acceptances', 'ai_usage', 'trial_orders']
+  'stripe_customers', 'stripe_checkouts', 'stripe_events', 'legal_acceptances', 'ai_usage', 'trial_orders', 'trial_sowings']
 
 let a, b, shared
 const q = async (sql, p) => (await pool.query(sql, p)).rows

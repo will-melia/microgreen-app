@@ -213,7 +213,7 @@ test('a pending or abandoned checkout leaves the trial as it was, and is reused'
   const customer = await customerId(u)
   const sessions = [...fake.sessions.values()].filter((s) => s.customer === customer)
   assert.equal(sessions.length, 1)
-  assert.equal([...fake.customers.values()].filter((c) => c.metadata.traywise_user_id === u.id).length, 1)
+  assert.equal([...fake.customers.values()].filter((c) => c.metadata.microgreen_user_id === u.id).length, 1)
 
   const sent = fake.log.find((l) => l.path === '/v1/checkout/sessions' && l.q.customer === customer)
   assert.equal(sent.headers['stripe-version'], API_VERSION)
@@ -450,7 +450,7 @@ test('staff are never charged or altered', async () => {
     assert.equal((await checkout(boss)).code, 'not_needed')
     const cus = id('cus')
     await pool.query('insert into stripe_customers (user_id, livemode, customer_id) values ($1,false,$2)', [o.id, cus])
-    const sub = { id: id('sub'), customer: cus, status: 'active', created: now(), metadata: { traywise_user_id: o.id }, items: { data: [{ price: { id: PRICE } }] } }
+    const sub = { id: id('sub'), customer: cus, status: 'active', created: now(), metadata: { microgreen_user_id: o.id }, items: { data: [{ price: { id: PRICE } }] } }
     fake.subs.set(sub.id, sub)
     const r = await send('invoice.paid', invoice(sub, { end: now() + DAY }))
     assert.equal(r.status, 200); assert.equal(await row(boss), undefined)

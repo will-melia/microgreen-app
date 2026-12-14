@@ -1,5 +1,5 @@
 // The product's name, price and limits, in one place for the server and the pages. Change them here.
-export const APP_NAME = 'Traywise'
+export const APP_NAME = 'Microgreen Tracker'
 
 export const PRICE_GBP_MONTH = 19
 

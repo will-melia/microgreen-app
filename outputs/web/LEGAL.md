@@ -1,8 +1,8 @@
 ---
 schema: 2
-name: traywise-legal
-description: Traywise legal pages and terms acceptance - placeholders to fill, owner to-dos, code gaps, solicitor checks and sources
-tags: [traywise, legal, gdpr, terms, privacy, dpa]
+name: microgreen-tracker-legal
+description: Microgreen Tracker legal pages and terms acceptance - placeholders to fill, owner to-dos, code gaps, solicitor checks and sources
+tags: [microgreen-tracker, legal, gdpr, terms, privacy, dpa]
 scope: project
 type: reference
 collection: active
@@ -14,7 +14,7 @@ last_confirmed: 2026-12-13
 source: UK guidance searched 2026-12-13 (listed below) and the code in this folder
 ---
 
-# Traywise: the legal pages
+# Microgreen Tracker: the legal pages
 
 These are drafts written from the code and from public guidance. A solicitor has not checked them. Get them checked before anyone outside uses the app.
 
@@ -37,7 +37,7 @@ Product name, price and limits come from `shared/app.js`. The cookie lifetimes, 
 
 In `shared/company.js`:
 
-- `legalName`. A sole trader trading as Traywise needs their own name too, for example "Jane Smith, trading as Traywise".
+- `legalName`. A sole trader trading as Microgreen Tracker needs their own name too, for example "Jane Smith, trading as Microgreen Tracker".
 - `address`: a real address where documents can be served.
 - `email`: used for support, rights requests and complaints. Someone must read it.
 - `companyNumber`: limited companies only.
