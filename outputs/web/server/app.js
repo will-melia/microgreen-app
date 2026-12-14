@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import cookieParser from 'cookie-parser'
@@ -56,6 +57,17 @@ export function createApp({ testClock } = {}) {
   const app = express()
   if (config.trustProxy) app.set('trust proxy', /^\d+$/.test(config.trustProxy) ? Number(config.trustProxy) : config.trustProxy)
   app.disable('x-powered-by')
+  // Behind the farm website, every visitor would look like the website's own servers, and share one sign-in limit.
+  // The website says who the visitor really is; it is believed only with the secret the two share.
+  if (config.proxySecret) {
+    const secret = Buffer.from(config.proxySecret)
+    app.use((req, _res, next) => {
+      const sent = Buffer.from(req.get('x-proxy-secret') ?? '')
+      const ip = req.get('x-visitor-ip')
+      if (ip && sent.length === secret.length && timingSafeEqual(sent, secret)) Object.defineProperty(req, 'ip', { value: ip, configurable: true })
+      next()
+    })
+  }
   // As one page of a bigger website, requests arrive as /tracker/...: take the prefix off so everything below sees its usual address.
   const base = config.basePath
   if (base) app.use((req, _res, next) => {

@@ -6,6 +6,3 @@ server/.dev-jwt-key.pem
 server/test
 *.log
 .DS_Store
-cloudflare
-wrangler.jsonc
-.wrangler

@@ -30,6 +30,7 @@ export const config = {
   rateLimit: env.NODE_ENV !== 'test',
   serveWeb: prod || env.SERVE_WEB === 'true',   // the built pages in dist/ (in development Vite serves them)
   trustProxy: env.TRUST_PROXY,            // e.g. "1" behind one reverse proxy / Cloudflare tunnel
+  proxySecret: env.PROXY_SECRET,          // shared with a website that passes requests on, so its word about the visitor is believed
   google: {
     clientId: env.GOOGLE_CLIENT_ID,
     clientSecret: env.GOOGLE_CLIENT_SECRET,

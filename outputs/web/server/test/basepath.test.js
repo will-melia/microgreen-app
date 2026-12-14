@@ -3,6 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 process.env.APP_ORIGIN = 'https://farm.example/tracker/'
+process.env.PROXY_SECRET = 'shared-with-the-website'
 const { setup, teardown, mkUser, url: baseUrl } = await import('./helpers.js')
 const { config } = await import('../config.js')
 
@@ -32,4 +33,21 @@ test('the session cookie is limited to the app’s own path', async () => {
   let options
   setRefreshCookie({ cookie: (_n, _v, o) => { options = o } }, 'x', new Date())
   assert.equal(options.path, '/tracker/api/auth')
+})
+
+test('the website’s word about the visitor’s address is believed only with the shared secret', async () => {
+  const { createApp } = await import('../app.js')
+  const express = (await import('express')).default
+  const outer = express()
+  const inner = createApp()
+  const seen = []
+  outer.use((req, res, next) => { res.on('finish', () => seen.push(req.ip)); next() }, inner)
+  const server = outer.listen(0, '127.0.0.1')
+  await new Promise((r) => server.once('listening', r))
+  const at = `http://127.0.0.1:${server.address().port}/api/health`
+  await fetch(at, { headers: { 'x-visitor-ip': '203.0.113.9', 'x-proxy-secret': 'shared-with-the-website' } })
+  await fetch(at, { headers: { 'x-visitor-ip': '203.0.113.9', 'x-proxy-secret': 'a-guess' } })
+  server.close()
+  assert.equal(seen[0], '203.0.113.9')
+  assert.notEqual(seen[1], '203.0.113.9')
 })
