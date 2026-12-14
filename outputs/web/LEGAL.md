@@ -35,11 +35,9 @@ Product name, price and limits come from `shared/app.js`. The cookie lifetimes, 
 
 ## Fill these in
 
-In `shared/company.js`. Name, town, postcode and email were filled in on 14 December 2026 from the farm's invoice details.
+In `shared/company.js`. The owner's name and street address were added on 14 December 2026.
 Still to do:
 
-- `legalName`. It reads "Curriott Hill Farm". A sole trader also needs their own name, for example "Jane Smith, trading as Curriott Hill Farm".
-- `address`: add the street line. It must be a real address where documents can be served.
 - `email`: check that someone reads office@curriotthillfarm.co.uk.
 - `companyNumber`: limited companies only.
 - `vatNumber`: only if VAT registered. The terms then say the price **includes** VAT, so the Stripe price must be tax-inclusive.

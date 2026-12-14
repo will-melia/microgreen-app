@@ -30,7 +30,7 @@ export const Terms = ({ rows }) => (
 export function Who() {
   return (
     <address>
-      <b>{COMPANY.legalName}</b>{COMPANY.legalName === APP_NAME ? '' : <>, which runs {APP_NAME}</>}<br />
+      <b>{COMPANY.legalName}</b>{COMPANY.legalName.includes(APP_NAME) ? '' : <>, which runs {APP_NAME}</>}<br />
       {COMPANY.address}<br />
       Email: <Email />
       {COMPANY.companyNumber && <><br />Registered company number {COMPANY.companyNumber}, registered in {REGISTERED_IN}</>}
