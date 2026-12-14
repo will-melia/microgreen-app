@@ -54,6 +54,7 @@ export default function AuthScreens() {
   return (
     <main className="door"><div className="door-in">
       <header><ProductArt size={72} /><h1>{APP_NAME}</h1></header>
+      <p className="beta"><span className="tag">Beta · early version</span></p>
       <Err msg={msg?.err} />
       {msg?.ok && <p className="say" role="status">{msg.ok}</p>}
 

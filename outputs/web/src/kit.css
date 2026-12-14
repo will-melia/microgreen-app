@@ -127,6 +127,7 @@ button:disabled { cursor: default; opacity: .5; }
 .tag .i { width: 15px; height: 15px; }
 .tag.warn { background: var(--warn-t); color: var(--warn); } .tag.bad { background: var(--bad-t); color: var(--bad); } .tag.good { background: var(--sow-t); color: var(--sow); }
 .tag.predict { background: var(--predict); color: #fff; } .tag.blue { background: var(--deliver-t); color: var(--deliver); } .tag.plum { background: var(--money-t); color: var(--money); }
+.beta { display: flex; justify-content: center; margin-bottom: 14px; } .beta .tag { background: var(--acid); color: var(--deep); } .door .beta { justify-content: flex-start; margin: -8px 0 0; }
 
 /* ---- forms ---- */
 input[type=text], input[type=number], input[type=email], input[type=password], input[type=tel], input[type=url], input[type=search], input[type=date], select, textarea, .input { width: 100%; min-width: 0; min-height: var(--tap); padding: 0 12px; border: 1.500px solid var(--line-2); border-radius: 12px; background: #fff; font-weight: 550; }

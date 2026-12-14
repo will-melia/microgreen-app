@@ -68,6 +68,7 @@ export default function Home() {
       <section className="home-top">
         <img className="home-mark" src={logo} alt="" draggable={false} />
         <p className="home-name">{APP_NAME}</p>
+        <p className="beta"><span className="tag">Beta · early version</span></p>
         <h1>{greeting()}{name ? `, ${name}` : ''}</h1>
         <p className="muted">{fmtLong(today)}{me?.farm?.name ? ` · ${me.farm.name}` : ''}</p>
         <form className="home-ask" onSubmit={(e) => { e.preventDefault(); ask() }}>
