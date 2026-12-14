@@ -27,14 +27,12 @@ passes on the front page.
   repository only.
 - The secrets are Railway *shared* variables, linked to `tracker`. The app is running.
 - The farm website is published with the `/tracker` pass-through (Pages secrets `TRACKER_URL`, `TRACKER_SECRET`).
-  `https://www.curriotthillfarm.co.uk/tracker` shows the sign-in page. The online database has no accounts yet.
+  `https://www.curriotthillfarm.co.uk/tracker` shows the sign-in page. The owner chose not to move the Mac's data. An owner
+  invitation for their Google address was added on 14 December (expires 21 December).
 
 ## Left to do, in this order
 
-1. **Data:** Postgres, Settings, Add Public Access; copy `DATABASE_PUBLIC_URL`; `sh scripts/move_farm.sh`; then remove
-   public access. Restart `tracker` after the move, so it updates the moved database. Anything typed into the Mac copy
-   afterwards stays on the Mac.
-2. **DNS** at GoDaddy (only needed to email other people; the owner left it for later) (do not add Resend's *receiving* MX record: it would clash with the farm's email):
+1. **DNS** at GoDaddy (only needed to email other people; the owner left it for later) (do not add Resend's *receiving* MX record: it would clash with the farm's email):
 
    | Type | Name | Value |
    |---|---|---|
@@ -42,7 +40,7 @@ passes on the front page.
    | CNAME | `send` | `send.forge.rmta.net` |
    | CNAME | `rsend` | `rsend-euw1.forge.rmta.net` |
 
-3. Sign in at the new address and check the farm is there.
+2. The owner signs in at the new address with Google.
 
 ## Backups
 
@@ -60,7 +58,7 @@ version 18; the Mac has 14). It keeps 30 days in `~/microgreen-backups`.
 - Set a monthly spending limit on the key in OpenRouter.
 - Fill in `HOSTING` in `src/legal/parts.jsx` (Railway, the Netherlands, how long backups are kept).
 - Add your street address in `shared/company.js`, and see `LEGAL.md`.
-- Payments are off: no `STRIPE_*` variables yet (see `STRIPE.md`).
+- Payments are off until `sh scripts/stripe_live.sh` has been run and its lines added to `tracker` (see `STRIPE.md`).
 - Invite a farm from the Mac:
   `DATABASE_URL=... APP_ORIGIN=https://www.curriotthillfarm.co.uk/tracker RESEND_API_KEY=... MAIL_FROM=... npm run auth:invite -- them@example.com`
 
