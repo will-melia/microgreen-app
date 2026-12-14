@@ -20,7 +20,7 @@ let server, base
 
 export async function setup() {
   await migrate()
-  server = createApp().listen(0)
+  server = createApp().listen(0, '127.0.0.1')   // the address the tests call: otherwise another program's port can be picked
   await new Promise((r) => server.once('listening', r))
   base = `http://127.0.0.1:${server.address().port}`
 }

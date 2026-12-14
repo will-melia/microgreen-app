@@ -14,7 +14,7 @@ begin
     create role microgreen_app nologin noinherit;
   end if;
   -- the connecting role must be allowed to SET ROLE to it (superusers always may)
-  if not pg_has_role(current_user, 'microgreen_app', 'member') then
+  if not pg_has_role(current_user, 'microgreen_app', case when current_setting('server_version_num')::int >= 160000 then 'SET' else 'MEMBER' end) then
     execute format('grant microgreen_app to %I', current_user);
   end if;
 end $$;

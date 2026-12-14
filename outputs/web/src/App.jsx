@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import Icon from './art/icons.jsx'
 import Adding from './Adding.jsx'
+import Account from './Account.jsx'
 import Billing from './Billing.jsx'
 import PlanBanner, { BILLING } from './PlanBanner.jsx'
 import { LegalPages, TermsGate } from './Legal.jsx'
@@ -129,7 +130,7 @@ function Old() {
 function Plan({ signOut, children }) {
   const { data, loading } = useResource(BILLING)
   if (loading) return <div className="door" role="status" aria-label="Loading" />
-  if (data && data.access === false) return <main className="page"><Billing signOut={signOut} /></main>
+  if (data && data.access === false) return <main className="page"><Billing signOut={signOut} /><Account /></main>
   return children
 }
 

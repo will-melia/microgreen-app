@@ -72,6 +72,9 @@ export function AuthProvider({ children }) {
     register: (f) => post('/register', f).then((r) => r.data),
     async verifyEmail(token) { const { data } = await post('/register/verify', { token }); if (data.ok) adopt(data); return data },
     async signOut() { await post('/logout'); adopt(null) },
+    // a new password signs out every other device; this one gets a fresh session back
+    async changePassword(f) { const data = await api('/api/auth/password/change', { method: 'POST', body: f }); if (data.ok) adopt(data); return data },
+    async deleteAccount(f) { const data = await api('/api/auth/me', { method: 'DELETE', body: f }); if (data.ok) adopt(null); return data },
     forgot: (email) => post('/password/forgot', { email }).then((r) => r.data),
     reset: (token, password) => post('/password/reset', { token, password }).then((r) => r.data),
   }

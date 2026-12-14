@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import cookieParser from 'cookie-parser'
 import express from 'express'
 import helmet from 'helmet'
@@ -34,11 +36,25 @@ import { router as exportRouter } from './export.js'
 import { router as agentRouter } from './agent/chat.js'
 import { router as memoryRouter } from './agent/memory/routes.js'
 
+const DIST = fileURLToPath(new URL('../dist/', import.meta.url))
+/** The built pages, from the same address as the API. File names in assets/ change with their contents, so they keep for a year. */
+function serveWeb(app, dir = DIST) {
+  if (!existsSync(`${dir}index.html`)) throw new Error('No built pages in dist/. Run: npm run build')
+  // a file from before the last update is simply gone: say so, rather than answering with the page
+  app.use('/assets', express.static(`${dir}assets`, { immutable: true, maxAge: '1y' }), (_req, res) => res.status(404).end())
+  app.use(express.static(dir, { index: false }))
+  app.use((req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return next()
+    res.set('cache-control', 'no-cache').sendFile('index.html', { root: dir })        // every other address is a page of the app
+  })
+}
+
 export function createApp({ testClock } = {}) {
   const app = express()
   if (config.trustProxy) app.set('trust proxy', /^\d+$/.test(config.trustProxy) ? Number(config.trustProxy) : config.trustProxy)
   app.disable('x-powered-by')
-  app.use(helmet())
+  // blob: is how a picked logo is read in the browser before it is shrunk
+  app.use(helmet({ contentSecurityPolicy: { directives: { 'img-src': ["'self'", 'data:', 'blob:'] } } }))
   app.use('/api/stripe', stripeRouter)   // first: it reads the raw body
   app.use('/api/agent/memory', express.json({ limit: '100kb' }))   // a memory page can hold 20,000 letters; this parser runs first, so the 20kb one below skips these
   app.use('/api/onboarding/logo', express.json({ limit: '400kb' }))   // a picture, for the same reason
@@ -74,6 +90,7 @@ export function createApp({ testClock } = {}) {
     app.use('/api', r)
   }
   app.use('/api', (_req, res) => res.status(404).json({ ok: false, error: 'Not found.' }))
+  if (config.serveWeb) serveWeb(app)
   app.use(errorHandler)
   return app
 }

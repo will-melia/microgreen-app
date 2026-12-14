@@ -5,6 +5,7 @@ import { shortName } from './art/art.jsx'
 import MoveDay from './MoveDay.jsx'
 import LogoPicker from './Logo.jsx'
 import { BreakList } from './Breaks.jsx'
+import Account from './Account.jsx'
 import { keys, useResource, write } from './data.jsx'
 import { Btn, Err, Field, Form, Head, Panel, Switch, Wait, toast, tryTo, useSave } from './kit.jsx'
 import { DAY_LONG, NONE, WEEKDAYS, plural } from './lib.js'
@@ -31,6 +32,7 @@ export default function Setup({ user, signOut, reloadUser }) {
         <You me={me.me} onSaved={reloadUser} />
         {!fresh && <Team farm={me.farm} staff={me.staff} />}
         {!fresh && <Notes farm={me.farm} />}
+        <Account />
       </div>
     </>
   )

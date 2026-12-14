@@ -4,7 +4,8 @@ import pg from 'pg'
 // bigint (ids, counts) comes back as a number, not a string; our ids stay far below 2^53
 pg.types.setTypeParser(20, (v) => Number(v))
 
-export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
+// "Today" in the database must mean today on the farm: a hosted database otherwise runs on UTC.
+export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, options: `-c timezone=${process.env.FARM_TIMEZONE || 'Europe/London'}` })
 
 /** Run fn(client) inside a transaction; commits on return, rolls back on throw. Runs as the owner role (no row-level security). */
 export async function tx(fn) {

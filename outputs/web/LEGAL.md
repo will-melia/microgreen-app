@@ -1,8 +1,8 @@
 ---
 schema: 2
-name: microgreen-tracker-legal
-description: Microgreen Tracker legal pages and terms acceptance - placeholders to fill, owner to-dos, code gaps, solicitor checks and sources
-tags: [microgreen-tracker, legal, gdpr, terms, privacy, dpa]
+name: curriott-hill-farm-legal
+description: Curriott Hill Farm legal pages and terms acceptance - placeholders to fill, owner to-dos, code gaps, solicitor checks and sources
+tags: [curriott-hill-farm, legal, gdpr, terms, privacy, dpa]
 scope: project
 type: reference
 collection: active
@@ -14,7 +14,7 @@ last_confirmed: 2026-12-13
 source: UK guidance searched 2026-12-13 (listed below) and the code in this folder
 ---
 
-# Microgreen Tracker: the legal pages
+# Curriott Hill Farm: the legal pages
 
 These are drafts written from the code and from public guidance. A solicitor has not checked them. Get them checked before anyone outside uses the app.
 
@@ -35,11 +35,12 @@ Product name, price and limits come from `shared/app.js`. The cookie lifetimes, 
 
 ## Fill these in
 
-In `shared/company.js`:
+In `shared/company.js`. Name, town, postcode and email were filled in on 14 December 2026 from the farm's invoice details.
+Still to do:
 
-- `legalName`. A sole trader trading as Microgreen Tracker needs their own name too, for example "Jane Smith, trading as Microgreen Tracker".
-- `address`: a real address where documents can be served.
-- `email`: used for support, rights requests and complaints. Someone must read it.
+- `legalName`. It reads "Curriott Hill Farm". A sole trader also needs their own name, for example "Jane Smith, trading as Curriott Hill Farm".
+- `address`: add the street line. It must be a real address where documents can be served.
+- `email`: check that someone reads office@curriotthillfarm.co.uk.
 - `companyNumber`: limited companies only.
 - `vatNumber`: only if VAT registered. The terms then say the price **includes** VAT, so the Stripe price must be tax-inclusive.
 
@@ -64,7 +65,7 @@ At the top of `src/legal/parts.jsx`:
 7. Rights requests: check who is asking, answer within one month. A request from a farm's customer or staff member goes to the farm.
 8. Breach plan: who decides, how to reach affected farms, and a breach log. As controller, report to the regulator within 72 hours where the law requires it. As processor, tell farms without undue delay.
 9. Keep a short record of processing, a note of why legitimate interests applies, and a check on whether the AI processing needs a full impact assessment.
-10. Run `npm run auth:purge` every day on the live server. **Nothing runs it now**, and the privacy notice says you aim to delete security records after 90 days.
+10. Old security records: a hosted copy deletes them itself once a day (`server/jobs.js`). On the Mac, run `npm run auth:purge`.
 11. Decide how long to keep lapsed accounts. Today they are kept until someone asks. The notice says so, but a time limit is better practice.
 
 **Promises the terms make that you keep by hand**
@@ -78,10 +79,10 @@ At the top of `src/legal/parts.jsx`:
 
 The pages describe what it does today. Fixing these would let them say something better.
 
-1. **No way to carry out "ask us to delete my account" safely.** There is `DELETE /api/auth/me` but no button, and no admin or command-line delete. Add one that cancels the Stripe subscription first.
-2. **`DELETE /api/auth/me` does not cancel the Stripe subscription** (checked 13 December 2026; `cancelSubscriptionFor` exists in `server/stripe.js` but was not yet called). A deleted account could go on being charged.
+1. Deleting an account is in Setup (it cancels the subscription first). There is still no way for you to do it for someone who cannot sign in.
+2. Fixed on 14 December 2026: deleting an account cancels its Stripe subscription.
 3. Expired sign-in records (with IP address and browser), unconfirmed sign-ups (name, email, phone, password hash), used reset links and old invitations are never deleted.
-4. The assistant chat stays in the browser tab after sign-out. Clearing `agent-chat-*` on sign-out is a small change in `src/Gate.jsx`.
+4. Fixed: the assistant chat is cleared on sign-out and when an account is deleted.
 5. The data download covers farm records. It does not include account details (name, email, phone, "about me") or the logo. Send those by hand for an access request.
 6. A customer with orders cannot be deleted or anonymised in one step. Their name can remain in assistant memory history, saved forecasts and the assistant's action record until the account is deleted.
 7. Saved forecast runs, with the evidence sent to the model, build up for as long as the account exists.

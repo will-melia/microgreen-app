@@ -13,10 +13,12 @@
     "db:crops": "node server/db/seed-crops.js",
     "auth:keygen": "node server/cli.js keygen",
     "auth:owner": "node server/cli.js create-owner",
+    "auth:invite": "node server/cli.js invite",
     "auth:purge": "node server/cli.js purge",
     "stripe:setup": "node scripts/stripe_setup.js",
     "stripe:reconcile": "node server/stripe.js reconcile",
     "stripe:review": "node server/stripe.js review",
+    "start": "node server/db/migrate.js && node server/db/seed-crops.js && exec node server/index.js",
     "test": "NODE_ENV=test node --test --test-concurrency=1 'server/test/*.test.js'"
   },
   "dependencies": {

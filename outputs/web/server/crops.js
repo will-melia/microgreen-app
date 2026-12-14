@@ -11,6 +11,7 @@ router.use(scoped)
 export const CATEGORIES = ['brassica', 'mustard', 'legume', 'herb', 'root/leaf', 'flower', 'grain/grass', 'shoot', 'mix']
 export const ALLERGENS = ['celery', 'gluten', 'crustaceans', 'eggs', 'fish', 'lupin', 'milk', 'molluscs',
   'mustard', 'nuts', 'peanuts', 'sesame', 'soya', 'sulphites']
+import { startingFigures } from './starters.js'
 
 const SELECT = `select id, slug, name, crop_group, category, is_mix, allergens, allergen_notes, allergen_verified,
                        seed_sources, notes, (user_id is not null) as is_custom,
@@ -64,6 +65,7 @@ router.put('/crops/:id/growing', async (req, res) => {
   const { rowCount } = await req.db.query('select 1 from crops where id = $1', [cid])
   if (!rowCount) throw new HttpError(404, 'Crop not found.')
   await req.db.query(on ? 'insert into growing_crops (user_id, crop_id) values ($1,$2) on conflict do nothing' : 'delete from growing_crops where user_id = $1 and crop_id = $2', [req.auth.userId, cid])
+  if (on) await startingFigures(req.db, req.auth.userId, cid)
   res.json({ ok: true, growing: on })
 })
 
@@ -79,6 +81,7 @@ router.post('/crops', async (req, res) => {
          values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
         [req.auth.userId, slug, f.name, f.crop_group, f.category, f.is_mix, f.allergens, f.allergen_notes, f.notes])
       await req.db.query('insert into growing_crops (user_id, crop_id) values ($1,$2) on conflict do nothing', [req.auth.userId, c.id])
+      await startingFigures(req.db, req.auth.userId, c.id)
       return res.status(201).json({ ok: true, id: c.id })
     } catch (e) {
       if (e.code !== '23505' || n === 6) throw e              // slug taken by one of your own crops: try the next suffix

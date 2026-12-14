@@ -1,7 +1,7 @@
 import { config } from '../config.js'
 
 // Sends via Resend's HTTP API (no SDK needed). Set RESEND_API_KEY and MAIL_FROM
-// (an address on a domain verified in Resend, e.g. "Microgreen Tracker <no-reply@yourdomain.com>").
+// (an address on a domain verified in Resend, e.g. "Curriott Hill Farm <no-reply@yourdomain.com>").
 // Without a key, development prints the message (with its link) to the server console;
 // production refuses to start sending without one.
 export const outbox = []   // test runs only: lets tests read the emailed links

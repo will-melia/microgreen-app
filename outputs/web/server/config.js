@@ -23,6 +23,7 @@ export const config = {
   lockoutSec: 15 * 60,
   cookieName: 'mg_refresh',
   rateLimit: env.NODE_ENV !== 'test',
+  serveWeb: prod || env.SERVE_WEB === 'true',   // the built pages in dist/ (in development Vite serves them)
   trustProxy: env.TRUST_PROXY,            // e.g. "1" behind one reverse proxy / Cloudflare tunnel
   google: {
     clientId: env.GOOGLE_CLIENT_ID,
