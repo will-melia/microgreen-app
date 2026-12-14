@@ -42,6 +42,7 @@ With `NODE_ENV=production`, nothing can be bought until that secret is set.
 1. Finish Stripe's account verification.
 2. Online (Railway): `sh scripts/stripe_live.sh`, type the live secret key at the hidden prompt, and paste what it copies
    into the `tracker` service's variables, then deploy. It makes the price, portal and webhook.
+   To try payments online with pretend money first: `sh scripts/stripe_live.sh --test <the .env with your test key>`.
 3. On another host: `npm run stripe:setup -- --live --webhook=https://your.domain/api/stripe/webhook`, and give the server
    the live key and the printed lines. Test and live values never mix.
 4. Buy one subscription yourself from an ordinary account, check the date and the receipt, then refund it in Stripe and
