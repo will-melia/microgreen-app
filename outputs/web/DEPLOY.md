@@ -23,15 +23,18 @@ passes on the front page.
   `DATABASE_URL=${{Postgres.DATABASE_URL}}`, `MAIL_FROM`, `GOOGLE_CLIENT_ID`.
 - Google sign-in accepts `https://www.curriotthillfarm.co.uk/tracker/api/auth/oauth/google/callback`.
 - Resend has the domain `curriotthillfarm.co.uk` (Ireland); its DNS records are below.
+- `tracker` builds from `will-melia/microgreen-app`, branch `trial-and-payments`; Railway's GitHub app can see that
+  repository only. The image builds, and the database set itself up on Postgres 18. The app stops at start until the
+  secrets below are in.
 
 ## Left to do, in this order
 
 1. **Secrets** (`RESEND_API_KEY`, `OPENROUTER_API_KEY`, `GOOGLE_CLIENT_SECRET`, `PROXY_SECRET`, `AUTH_JWT_PRIVATE_KEY`):
    `sh scripts/go_live_secrets.sh <the live .env>`, paste into the `tracker` Raw Editor, update and deploy.
 2. **Data:** Postgres, Settings, Add Public Access; copy `DATABASE_PUBLIC_URL`; `sh scripts/move_farm.sh`; then remove
-   public access. Anything typed into the Mac copy afterwards stays on the Mac.
-3. **Code:** `tracker`, Settings, Connect Repo, `will-melia/microgreen-app`, branch `trial-and-payments`.
-4. **DNS** at GoDaddy (do not add Resend's *receiving* MX record: it would clash with the farm's email):
+   public access. Restart `tracker` after the move, so it updates the moved database. Anything typed into the Mac copy
+   afterwards stays on the Mac.
+3. **DNS** at GoDaddy (do not add Resend's *receiving* MX record: it would clash with the farm's email):
 
    | Type | Name | Value |
    |---|---|---|
@@ -39,10 +42,10 @@ passes on the front page.
    | CNAME | `send` | `send.forge.rmta.net` |
    | CNAME | `rsend` | `rsend-euw1.forge.rmta.net` |
 
-5. **Website:** set the Pages secret `TRACKER_URL` to the Railway address, and publish the website folder
+4. **Website:** set the Pages secret `TRACKER_URL` to the Railway address, and publish the website folder
    (`wrangler pages deploy dist --project-name curriott-hill-microgreens`). Check what else has changed in that folder
    first, as all of it goes live.
-6. Sign in at the new address and check the farm is there.
+5. Sign in at the new address and check the farm is there.
 
 ## Backups
 
@@ -68,4 +71,4 @@ version 18; the Mac has 14). It keeps 30 days in `~/microgreen-backups`.
 
 - The tracker shares an address with the farm website, so a script added to the website could act as someone signed in to
   the tracker. Only add scripts you trust.
-- Not yet tried: building the image, and Postgres 18 with this app. The first deploy is the test.
+- A push to `trial-and-payments` may deploy to Railway.
