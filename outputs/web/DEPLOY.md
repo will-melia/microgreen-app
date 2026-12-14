@@ -24,17 +24,17 @@ passes on the front page.
 - Google sign-in accepts `https://www.curriotthillfarm.co.uk/tracker/api/auth/oauth/google/callback`.
 - Resend has the domain `curriotthillfarm.co.uk` (Ireland); its DNS records are below.
 - `tracker` builds from `will-melia/microgreen-app`, branch `trial-and-payments`; Railway's GitHub app can see that
-  repository only. The image builds, and the database set itself up on Postgres 18. The app stops at start until the
-  secrets below are in.
+  repository only.
+- The secrets are Railway *shared* variables, linked to `tracker`. The app is running.
+- The farm website is published with the `/tracker` pass-through (Pages secrets `TRACKER_URL`, `TRACKER_SECRET`).
+  `https://www.curriotthillfarm.co.uk/tracker` shows the sign-in page. The online database has no accounts yet.
 
 ## Left to do, in this order
 
-1. **Secrets** (`RESEND_API_KEY`, `OPENROUTER_API_KEY`, `GOOGLE_CLIENT_SECRET`, `PROXY_SECRET`, `AUTH_JWT_PRIVATE_KEY`):
-   `sh scripts/go_live_secrets.sh <the live .env>`, paste into the `tracker` Raw Editor, update and deploy.
-2. **Data:** Postgres, Settings, Add Public Access; copy `DATABASE_PUBLIC_URL`; `sh scripts/move_farm.sh`; then remove
+1. **Data:** Postgres, Settings, Add Public Access; copy `DATABASE_PUBLIC_URL`; `sh scripts/move_farm.sh`; then remove
    public access. Restart `tracker` after the move, so it updates the moved database. Anything typed into the Mac copy
    afterwards stays on the Mac.
-3. **DNS** at GoDaddy (do not add Resend's *receiving* MX record: it would clash with the farm's email):
+2. **DNS** at GoDaddy (only needed to email other people; the owner left it for later) (do not add Resend's *receiving* MX record: it would clash with the farm's email):
 
    | Type | Name | Value |
    |---|---|---|
@@ -42,10 +42,7 @@ passes on the front page.
    | CNAME | `send` | `send.forge.rmta.net` |
    | CNAME | `rsend` | `rsend-euw1.forge.rmta.net` |
 
-4. **Website:** set the Pages secret `TRACKER_URL` to the Railway address, and publish the website folder
-   (`wrangler pages deploy dist --project-name curriott-hill-microgreens`). Check what else has changed in that folder
-   first, as all of it goes live.
-5. Sign in at the new address and check the farm is there.
+3. Sign in at the new address and check the farm is there.
 
 ## Backups
 
