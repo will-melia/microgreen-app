@@ -37,7 +37,7 @@ export default function AuthScreens() {
   const [mode, setMode] = useState(auth.link.invite ? 'invite' : auth.link.reset ? 'reset' : 'signin')
   const [msg, setMsg] = useState(auth.link.verify ? { ok: 'Confirming your email…' } : auth.link.error ? { err: ERRORS[auth.link.error] || 'Sign-in failed. Please try again.' } : null)
   const [busy, setBusy] = useState(false)
-  const [cfg, setCfg] = useState({ google: false, registration: false })
+  const [cfg, setCfg] = useState({ google: false, registration: false, emailSignup: true })
   useEffect(() => { fetch(at('/api/auth/oauth/providers')).then((r) => r.json()).then((d) => d.ok && setCfg(d)).catch(() => {}) }, [])
   // Landing from the emailed confirmation link: finish sign-up automatically.
   useEffect(() => {
@@ -64,8 +64,12 @@ export default function AuthScreens() {
           <PasswordField label="Password" name="password" autoComplete="current-password" required />
           <button className="btn primary full" disabled={busy}>Sign in</button>
           {cfg.google && <a className="btn full" href={at('/api/auth/oauth/google/start')}>Sign in with Google</a>}
-          {cfg.registration && <button type="button" className="textlink" onClick={() => { setMode('register'); setMsg(null) }}>Create an account</button>}
-          <button type="button" className="textlink" onClick={() => { setMode('forgot'); setMsg(null) }}>Forgot password?</button>
+          {cfg.registration && cfg.emailSignup && <button type="button" className="textlink" onClick={() => { setMode('register'); setMsg(null) }}>Create an account</button>}
+          {cfg.registration && !cfg.emailSignup && cfg.google && <>
+            <p className="muted"><small>New here? Sign in with Google to start a free account.</small></p>
+            <Agree />
+          </>}
+          {cfg.emailSignup && <button type="button" className="textlink" onClick={() => { setMode('forgot'); setMsg(null) }}>Forgot password?</button>}
         </form>
       )}
 

@@ -138,6 +138,7 @@ router.post('/invites/accept', slowLimit, async (req, res) => {
 // Always answers 202 with the same message, whether or not the email already has an account.
 router.post('/register', slowLimit, async (req, res) => {
   if (!config.openRegistration) throw new HttpError(403, 'Registration is by invitation only.')
+  if (!config.emailSignup) throw new HttpError(403, 'Please sign up with Google.')
   const { email: rawEmail, password, displayName, phone } = req.body || {}
   const email = normEmail(rawEmail), name = normName(displayName), ph = phone ? normPhone(phone) : ''
   if (!email) throw new HttpError(400, 'Please enter a valid email address.')

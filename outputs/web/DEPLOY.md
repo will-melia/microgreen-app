@@ -19,8 +19,8 @@ passes on the front page.
 - Railway project `bubbly-youthfulness` (the owner's account, on the free trial: $5 or 30 days, then Hobby at $5 a month).
 - `Postgres` (version 18) and the app service `tracker`, both in EU West (Amsterdam). App address:
   `https://tracker-production-04ce489e.up.railway.app`. Root directory `/outputs/web`, health check `/api/health`.
-- Variables on `tracker`: `APP_ORIGIN`, `BASE_PATH=/tracker/`, `TRUST_PROXY=1`, `OPEN_REGISTRATION=false`,
-  `DATABASE_URL=${{Postgres.DATABASE_URL}}`, `MAIL_FROM`, `GOOGLE_CLIENT_ID`.
+- Variables on `tracker`: `APP_ORIGIN`, `BASE_PATH=/tracker/`, `TRUST_PROXY=1`, `OPEN_REGISTRATION=true`,
+  `EMAIL_SIGNUP=false` (Google sign-up only until email works; remove it then), `DATABASE_URL=${{Postgres.DATABASE_URL}}`, `MAIL_FROM`, `GOOGLE_CLIENT_ID`.
 - Google sign-in accepts `https://www.curriotthillfarm.co.uk/tracker/api/auth/oauth/google/callback`.
 - Resend has the domain `curriotthillfarm.co.uk` (Ireland); its DNS records are below.
 - `tracker` builds from `will-melia/microgreen-app`, branch `trial-and-payments`; Railway's GitHub app can see that

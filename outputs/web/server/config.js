@@ -24,6 +24,8 @@ export const config = {
   verifyTtlSec: 24 * 3600,
   // Anyone can sign up (email-verified). On by default; set OPEN_REGISTRATION=false to close it. Read live so tests can flip it.
   get openRegistration() { return process.env.OPEN_REGISTRATION !== 'false' },
+  // Set EMAIL_SIGNUP=false while the app cannot send email: new accounts then come from Google sign-in only.
+  get emailSignup() { return process.env.EMAIL_SIGNUP !== 'false' },
   maxFailedLogins: 8,
   lockoutSec: 15 * 60,
   cookieName: 'mg_refresh',

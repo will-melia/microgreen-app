@@ -29,7 +29,7 @@ const fail = (res, code) => res.redirect(`${config.appUrl}/#auth_error=${code}`)
 
 export const googleEnabled = () => !!(config.google.clientId && config.google.clientSecret)
 
-oauthRouter.get('/providers', (_req, res) => res.json({ ok: true, google: googleEnabled(), registration: config.openRegistration }))
+oauthRouter.get('/providers', (_req, res) => res.json({ ok: true, google: googleEnabled(), registration: config.openRegistration, emailSignup: config.emailSignup }))
 
 oauthRouter.get('/google/start', async (_req, res) => {
   if (!googleEnabled()) return fail(res, 'oauth_disabled')

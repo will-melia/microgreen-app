@@ -90,6 +90,16 @@ describe('phone numbers', () => {
 describe('self-registration', () => {
   const reg = { email: 'New.Person@Example.com', displayName: 'New Person', password: PW, phone: '07700900123' }
   const lastLink = (to) => outbox.filter((m) => m.to === to).at(-1)?.text.match(/#verify=(\S+)/)?.[1]
+  it('can be left to Google only with EMAIL_SIGNUP=false', async () => {
+    process.env.EMAIL_SIGNUP = 'false'
+    try {
+      assert.equal((await call('POST', '/api/auth/register', { body: reg })).status, 403)
+      const d = (await call('GET', '/api/auth/oauth/providers')).json
+      assert.equal(d.registration, true)
+      assert.equal(d.emailSignup, false)
+    } finally { delete process.env.EMAIL_SIGNUP }
+  })
+
   it('can be closed with OPEN_REGISTRATION=false', async () => {
     process.env.OPEN_REGISTRATION = 'false'
     try { assert.equal((await call('POST', '/api/auth/register', { body: reg })).status, 403) } finally { delete process.env.OPEN_REGISTRATION }
