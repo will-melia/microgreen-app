@@ -9,6 +9,7 @@ import Privacy from './legal/Privacy.jsx'
 import TermsOfUse from './legal/TermsOfUse.jsx'
 import { UPDATED, Who } from './legal/parts.jsx'
 import './Legal.css'
+import { at } from './base.js'
 
 const PAGES = [
   { to: '/legal/terms', title: 'Terms of use', what: 'The rules, the price, the trial and cancelling.', Page: TermsOfUse },
@@ -33,7 +34,7 @@ export function LegalPages() {
   return (
     <div className="legal">
       <nav className="noprint" aria-label="Legal pages">
-        <a href="/" className="legal-home">{APP_NAME}</a>
+        <a href={at('/')} className="legal-home">{APP_NAME}</a>
         {PAGES.map((p) => <Link key={p.to} to={p.to} aria-current={p === page ? 'page' : undefined}>{p.title}</Link>)}
       </nav>
       <main>
@@ -54,7 +55,7 @@ export function LegalPages() {
 }
 
 const Door = ({ children }) => <main className="door"><div className="door-in">{children}</div></main>
-const NewTab = ({ to, children }) => <a href={to} target="_blank" rel="noopener">{children}</a>
+const NewTab = ({ to, children }) => <a href={at(to)} target="_blank" rel="noopener">{children}</a>
 
 /** Shows the app once the signed-in person has accepted the current terms; until then, a short screen asking them to. */
 export function TermsGate({ children }) {

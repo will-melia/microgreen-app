@@ -62,7 +62,7 @@ export const revokeAllForUser = (userId, client = pool) =>
   client.query('update refresh_tokens set revoked_at=now() where user_id=$1 and revoked_at is null', [userId])
 
 // ---- cookie helpers (web clients). CLI/API clients receive the refresh token in the JSON body instead.
-const cookieBase = () => ({ httpOnly: true, secure: config.prod, sameSite: 'strict', path: '/api/auth' })
+const cookieBase = () => ({ httpOnly: true, secure: config.prod, sameSite: 'strict', path: `${config.basePath}/api/auth` })
 export const setRefreshCookie = (res, raw, expires) => res.cookie(config.cookieName, raw, { ...cookieBase(), expires })
 export const clearRefreshCookie = (res) => res.clearCookie(config.cookieName, cookieBase())
 

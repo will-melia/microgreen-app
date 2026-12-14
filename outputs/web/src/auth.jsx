@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { at } from './base.js'
 
 // The access token lives only in memory (never localStorage), so XSS can't read a long-lived credential.
 // The refresh token is an HttpOnly cookie the page can't see; reload => POST /refresh restores the session.
@@ -6,7 +7,7 @@ let accessToken = null
 let refreshing = null
 
 async function post(path, body) {
-  const r = await fetch(`/api/auth${path}`, {
+  const r = await fetch(at(`/api/auth${path}`), {
     method: 'POST', credentials: 'same-origin',
     headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}),
   })
@@ -28,7 +29,7 @@ export const authHeader = () => (accessToken ? { authorization: `Bearer ${access
 
 /** fetch() with the Bearer token; transparently refreshes once on 401. Returns parsed JSON. */
 export async function api(path, { method = 'GET', body } = {}) {
-  const go = () => fetch(path, {
+  const go = () => fetch(at(path), {
     method, headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   })

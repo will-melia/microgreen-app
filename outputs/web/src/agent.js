@@ -1,4 +1,5 @@
 import { authHeader, refreshOnce } from './auth.jsx'
+import { at } from './base.js'
 
 // The browser's side of the assistant. The server side is server/agent/chat.js; `page` tells it which page the question was asked on.
 //   request   { message, chat_id, page, history: [{ role: 'user' | 'assistant', text }] }   (history = the last few turns)
@@ -14,7 +15,7 @@ export class AgentError extends Error {
 export async function askAgent({ message, chatId, page, history }, { onText, onActivity, signal } = {}) {
   let r
   try {
-    const request = () => fetch('/api/agent/chat', {
+    const request = () => fetch(at('/api/agent/chat'), {
       method: 'POST', signal, headers: { accept: 'application/x-ndjson', 'content-type': 'application/json', ...authHeader() },
       body: JSON.stringify({ message, chat_id: chatId, page, history }),
     })

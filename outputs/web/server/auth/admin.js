@@ -26,7 +26,7 @@ export async function createInvite({ email, role, invitedBy }) {
        values ($1,$2,$3,$4, now() + make_interval(secs => $5))`,
       [email, role, hashToken(raw), invitedBy ?? null, config.inviteTtlSec])
   })
-  return `${config.appOrigin}/#invite=${raw}`          // fragment: not sent to servers or leaked via Referer
+  return `${config.appUrl}/#invite=${raw}`          // fragment: not sent to servers or leaked via Referer
 }
 
 adminRouter.post('/invites', async (req, res) => {

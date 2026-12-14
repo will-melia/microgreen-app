@@ -22,10 +22,10 @@ const G = {
   jwks: createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs')),
   issuers: ['https://accounts.google.com', 'accounts.google.com'],
 }
-const redirectUri = () => `${config.appOrigin}/api/auth/oauth/google/callback`
-const stateCookie = { httpOnly: true, secure: config.prod, sameSite: 'lax', path: '/api/auth/oauth' }   // Lax: must survive the redirect back from Google
+const redirectUri = () => `${config.appUrl}/api/auth/oauth/google/callback`
+const stateCookie = { httpOnly: true, secure: config.prod, sameSite: 'lax', path: `${config.basePath}/api/auth/oauth` }   // Lax: must survive the redirect back from Google
 const b64 = (buf) => Buffer.from(buf).toString('base64url')
-const fail = (res, code) => res.redirect(`${config.appOrigin}/#auth_error=${code}`)
+const fail = (res, code) => res.redirect(`${config.appUrl}/#auth_error=${code}`)
 
 export const googleEnabled = () => !!(config.google.clientId && config.google.clientSecret)
 
@@ -96,7 +96,7 @@ oauthRouter.get('/google/callback', async (req, res) => {
     await audit('login', { req, userId: user.id, meta: { provider: 'google' } })
     const s = await startSession(user, req)
     setRefreshCookie(res, s.refreshToken, s.refreshExpiresAt)
-    res.redirect(`${config.appOrigin}/`)                         // SPA picks the session up via POST /refresh
+    res.redirect(`${config.appUrl}/`)                         // SPA picks the session up via POST /refresh
   } catch (e) {
     console.error('oauth callback:', e.message)
     fail(res, 'oauth_error')

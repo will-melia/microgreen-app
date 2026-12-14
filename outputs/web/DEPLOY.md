@@ -1,82 +1,111 @@
 ---
 schema: 2
 name: curriott-hill-farm-deploy
-description: Putting Curriott Hill Farm online - host, settings, moving the farm's data, sign-in and email addresses, backups, inviting the first farms
-tags: [curriott-hill-farm, deploy, hosting, backups]
+description: Putting the tracker online at www.curriotthillfarm.co.uk/tracker on Cloudflare - database, moving the farm's data, settings, backups, inviting the first farms
+tags: [curriott-hill-farm, deploy, cloudflare, neon, backups]
 scope: project
 type: reference
 collection: active
 ---
 
-# Putting it online
+# Putting it online: www.curriotthillfarm.co.uk/tracker
 
-One Docker image (`Dockerfile`) serves the pages and the API from one address. It updates the database by itself each
-time it starts, and once a day deletes old security records and checks subscriptions against Stripe.
+Three pieces:
 
-Any host that runs a Dockerfile and gives you a Postgres database will do. Render, in its Frankfurt region, is a
-reasonable first choice: it did not cost much when checked on 14 December 2026 (database from about $6 a month, plus a
-small web service). Check the prices and the region when you sign up.
+| Piece | What it is |
+|---|---|
+| Farm website | The existing Cloudflare Pages project `curriott-hill-microgreens`. Its `functions/tracker/[[path]].js` passes `/tracker` on. |
+| The app | A Cloudflare Worker, `curriott-tracker` (`wrangler.jsonc`, `cloudflare/worker.js`), running the `Dockerfile` in one Cloudflare Container. It has no public address of its own. |
+| The database | Postgres at Neon, in London. Cloudflare has no Postgres of its own. |
 
-**Not yet tried:** building the image itself (there is no Docker on the farm Mac) and Postgres 16 or newer (the Mac has
-14). The same steps were rehearsed without Docker, with a database owner that is not a superuser.
+The address starts `www.`. Without it, GoDaddy's forwarding only passes on the front page: `/tracker` gives "not found".
 
-## 1. Make the database, and move the farm into it
+**Cost** (from the price pages on 14 December 2026; check again when signing up): Workers Paid is $5 a month and includes
+some container time. A few farms should come to about $5 to $8 a month, more if the app never sleeps. Neon's free plan is
+enough to start: 1 GB, but it can only be rolled back 6 hours, so keep your own backups.
 
-Create a Postgres database in the EU. **Before** creating the web service (so the database is still empty), copy the
-farm across from the Mac, using the database's *external* address:
+**Not yet tried:** building the image (there is no Docker on the farm Mac, so Cloudflare builds it), Postgres 16 or newer
+(the Mac has 14), and the app inside a real Cloudflare Container. The `/tracker` address was tried on the Mac behind a
+local copy of the farm website.
+
+## 1. Accounts (the owner does these)
+
+- Cloudflare: Workers & Pages, upgrade to **Workers Paid**.
+- Neon (neon.com): a project in **AWS Europe (London)**. Copy the **direct** connection string, not the "pooled" one:
+  the app sets the farm's time zone as it connects, which the pooled one is not expected to accept.
+
+## 2. Move the farm into the database
+
+Do this **before** the app first starts, so the database is still empty, and on the day you switch over: anything typed
+into the Mac copy afterwards stays on the Mac.
 
 ```sh
+psql 'postgresql://...neon...' -c 'create role microgreen_app nologin noinherit'
 pg_dump --format=custom --no-owner --no-privileges -f ~/microgreen-backups/move.dump microgreen
-pg_restore --no-owner --no-privileges -d 'postgresql://...external address...' ~/microgreen-backups/move.dump
+pg_restore --no-owner --no-privileges -d 'postgresql://...neon...' ~/microgreen-backups/move.dump
 ```
 
-Do this on the day you switch over. Anything typed into the Mac copy afterwards stays on the Mac.
+The first time the app starts it brings the database up to date and sets the permissions.
 
-## 2. Make the web service
+## 3. The app
 
-From the GitHub repository, root directory `outputs/web`, runtime Docker, health check path `/api/health`. Settings:
+In Cloudflare, Workers & Pages: create a Worker from the GitHub repository, named `curriott-tracker`, with root directory
+`outputs/web` and deploy command `npx wrangler deploy`. It builds and publishes on each push to the chosen branch.
 
-| Setting | Value |
+Then add these under the Worker's **Settings, Variables and Secrets**, each as a **Secret** (they are not in the code):
+
+| Secret | Value |
 |---|---|
-| `DATABASE_URL` | the database's internal address |
-| `APP_ORIGIN` | the address people use, e.g. `https://app.curriotthillfarm.co.uk` |
-| `AUTH_JWT_PRIVATE_KEY` | from `npm run auth:keygen` on the Mac; keep it secret |
+| `DATABASE_URL` | Neon's direct connection string |
+| `AUTH_JWT_PRIVATE_KEY` | from `npm run auth:keygen` on the Mac |
 | `RESEND_API_KEY`, `MAIL_FROM` | from Resend; `MAIL_FROM` must use a domain verified there |
 | `OPENROUTER_API_KEY` | for the assistant; set a monthly spending limit on the key in OpenRouter |
-| `TRUST_PROXY` | `1` |
-| `OPEN_REGISTRATION` | `false` while only invited farms should join |
-| `PORT` | only if the host does not set it |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | for "Sign in with Google" |
 | `STRIPE_*` | only when taking payments; see `STRIPE.md` |
 
-It refuses to start, and says why, if one of the essential ones is missing.
+The plain settings (`APP_ORIGIN`, `TRUST_PROXY`, `OPEN_REGISTRATION`) are in `wrangler.jsonc`. The app refuses to start,
+and says why in the Worker's logs, if an essential one is missing.
 
-## 3. Point the addresses at it
+## 4. Point things at it
 
-- **Domain:** add the host's `CNAME` record for `app.` at whoever looks after curriotthillfarm.co.uk.
-- **Google:** add `https://your.address/api/auth/oauth/google/callback` as an authorised redirect address.
-- **Stripe (when taking payments):** add the webhook `https://your.address/api/stripe/webhook`.
+- **Farm website:** in the Pages project, Settings, Bindings, add a **Service binding** named `TRACKER` pointing to
+  `curriott-tracker`. Then publish the website from its folder:
+  `npm run build`, then `wrangler pages deploy dist --project-name curriott-hill-microgreens`.
+  Check what else has changed in that folder first, as all of it goes live. Until the binding exists, `/tracker` just shows
+  the website.
+- **Email:** in Resend add the domain `curriotthillfarm.co.uk` and put the records it gives at GoDaddy. Do not switch on
+  *receiving* there, which would clash with the farm's email.
+- **Google:** add `https://www.curriotthillfarm.co.uk/tracker/api/auth/oauth/google/callback` as an authorised redirect
+  address.
+- **Stripe (when taking payments):** add the webhook `https://www.curriotthillfarm.co.uk/tracker/api/stripe/webhook`.
 
-## 4. Backups
+## 5. Backups
 
-Turn on the host's own backups. Also keep a copy of your own, daily, from the Mac:
+Keep a copy of your own, daily, from the Mac:
 
 ```sh
-DATABASE_URL='postgresql://...external address...' sh scripts/backup.sh
+DATABASE_URL='postgresql://...neon...' sh scripts/backup.sh
 ```
 
-It keeps 30 days in `~/microgreen-backups`. The `pg_dump` on the Mac must be at least as new as the host's Postgres
+It keeps 30 days in `~/microgreen-backups`. The `pg_dump` on the Mac must be at least as new as Neon's Postgres
 (`brew install postgresql@17`, for a version 17 database). To check a copy can be restored, make an empty database and
 run `pg_restore --no-owner --no-privileges -d <its address> <the file>`, then `npm run db:migrate` against it.
 
-Add a free uptime check on `https://your.address/api/health` that emails you when it fails.
+Add a free uptime check on `https://www.curriotthillfarm.co.uk/tracker/api/health`. A check more often than once an hour
+keeps the app awake all month, which costs a few dollars more.
 
-## 5. Before anyone else joins
+## 6. Before anyone else joins
 
-- Fill in `HOSTING` in `src/legal/parts.jsx` (who hosts it, which country, how long backups are kept).
+- Fill in `HOSTING` in `src/legal/parts.jsx` (Cloudflare and Neon, the database in London, how long backups are kept).
 - Add your street address in `shared/company.js`, and see `LEGAL.md`.
-- Invite a farm from the host's shell: `npm run auth:invite -- them@example.com`.
+- Invite a farm from the Mac:
+  `DATABASE_URL=... APP_ORIGIN=https://www.curriotthillfarm.co.uk/tracker RESEND_API_KEY=... MAIL_FROM=... npm run auth:invite -- them@example.com`
 
-## Updating
+## Good to know
 
-Push to the branch the host watches. It builds the new copy, checks `/api/health`, then swaps over.
+- After an hour with nobody using it the app sleeps; the next visit takes a few seconds while it wakes.
+- The tracker shares an address with the farm website, so a script added to the website could act as someone signed in to
+  the tracker. Only add scripts to the website that you trust. A separate address, such as
+  `app.curriotthillfarm.co.uk`, would avoid this.
+- Elsewhere: the `Dockerfile` runs on any host with Postgres. Build with `BASE_PATH=/` (the default) and set `APP_ORIGIN`
+  to the address people use.

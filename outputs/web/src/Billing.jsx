@@ -8,6 +8,7 @@ import { isoToday } from './lib.js'
 import { download } from './pdf.js'
 import { APP_NAME, GRACE_DAYS, TRIAL, TRIAL_WARN } from '../shared/app.js'
 import './Billing.css'
+import { at } from './base.js'
 
 const KEY = '/api/billing'
 const TRIES = 20                                  // after Checkout: ask every 3 seconds for about a minute, then offer a button
@@ -22,7 +23,7 @@ async function refresh() {
 }
 
 async function downloadData() {
-  const get = () => fetch('/api/export', { headers: authHeader() })
+  const get = () => fetch(at('/api/export'), { headers: authHeader() })
   let r = await get()
   if (r.status === 401) { await api(KEY); r = await get() }                     // api() renews a sign-in that has run out
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The download did not work. Try again.')
@@ -137,7 +138,7 @@ function Plan({ b, pending, busy, onSubscribe, onManage, err }) {
         </div>
         <Err msg={err} />
         {manage && <p className="muted">Manage billing is where you change your card, get your receipts or cancel.</p>}
-        <p className="muted">Cards are handled by Stripe. <a href="/legal/terms" target="_blank" rel="noopener">Terms of use</a> · <a href="/legal/privacy" target="_blank" rel="noopener">Privacy notice</a></p>
+        <p className="muted">Cards are handled by Stripe. <a href={at('/legal/terms')} target="_blank" rel="noopener">Terms of use</a> · <a href={at('/legal/privacy')} target="_blank" rel="noopener">Privacy notice</a></p>
       </div>
     </Panel>
   )

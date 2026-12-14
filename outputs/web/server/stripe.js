@@ -293,8 +293,8 @@ export async function startCheckout(user) {
         metadata: { microgreen_user_id: user.id },
         subscription_data: { metadata: { microgreen_user_id: user.id } },
         line_items: [{ price: priceId, quantity: 1 }],
-        success_url: `${config.appOrigin}/setup/billing?checkout=success`,
-        cancel_url: `${config.appOrigin}/setup/billing?checkout=cancelled`,
+        success_url: `${config.appUrl}/setup/billing?checkout=success`,
+        cancel_url: `${config.appUrl}/setup/billing?checkout=cancelled`,
       }, { idempotencyKey: `checkout-${a.id}` })
       await c.query("update stripe_checkouts set status = 'open', session_id = $2, url = $3 where id = $1", [a.id, s.id, s.url])
       return { url: s.url }
@@ -314,7 +314,7 @@ export async function portalUrl(userId) {
   if (!customer) throw conflict('There is no billing account yet. Subscribe first.', 'no_billing_account')
   const { portalConfig } = stripeConfig()
   const s = await stripeApi('POST', '/v1/billing_portal/sessions', {
-    customer, return_url: `${config.appOrigin}/setup/billing?portal=return`, configuration: portalConfig || undefined,
+    customer, return_url: `${config.appUrl}/setup/billing?portal=return`, configuration: portalConfig || undefined,
   })
   return s.url
 }

@@ -1,13 +1,18 @@
 import 'dotenv/config'
 
 const env = process.env
+// The address people use. It may include a path (https://example.com/tracker) when the app is one page of a bigger website.
+const web = URL.parse(env.APP_ORIGIN || '') ?? new URL('http://localhost:5173')
+const basePath = web.pathname.replace(/\/+$/, '')
 export const prod = env.NODE_ENV === 'production'
 
 export const config = {
   prod,
   test: env.NODE_ENV === 'test',
   // The single browser-facing origin (the Vite dev server proxies /api to Express in dev).
-  appOrigin: (env.APP_ORIGIN || 'http://localhost:5173').replace(/\/$/, ''),
+  appOrigin: web.origin,           // scheme and host only: what browsers send as Origin
+  basePath,                        // '' or '/tracker'
+  appUrl: web.origin + basePath,   // for links sent to people and to other services
   issuer: env.AUTH_ISSUER || 'microgreen-app',
   audience: env.AUTH_AUDIENCE || 'microgreen-app',
   accessTtlSec: 10 * 60,                  // short: access tokens are stateless

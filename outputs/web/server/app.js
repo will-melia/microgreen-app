@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import cookieParser from 'cookie-parser'
 import express from 'express'
@@ -40,6 +40,9 @@ const DIST = fileURLToPath(new URL('../dist/', import.meta.url))
 /** The built pages, from the same address as the API. File names in assets/ change with their contents, so they keep for a year. */
 function serveWeb(app, dir = DIST) {
   if (!existsSync(`${dir}index.html`)) throw new Error('No built pages in dist/. Run: npm run build')
+  if (config.basePath && !readFileSync(`${dir}index.html`, 'utf8').includes(`"${config.basePath}/assets/`)) {
+    throw new Error(`The pages in dist/ were built for another address. Run: BASE_PATH=${config.basePath}/ npm run build`)
+  }
   // a file from before the last update is simply gone: say so, rather than answering with the page
   app.use('/assets', express.static(`${dir}assets`, { immutable: true, maxAge: '1y' }), (_req, res) => res.status(404).end())
   app.use(express.static(dir, { index: false }))
@@ -53,6 +56,15 @@ export function createApp({ testClock } = {}) {
   const app = express()
   if (config.trustProxy) app.set('trust proxy', /^\d+$/.test(config.trustProxy) ? Number(config.trustProxy) : config.trustProxy)
   app.disable('x-powered-by')
+  // As one page of a bigger website, requests arrive as /tracker/...: take the prefix off so everything below sees its usual address.
+  const base = config.basePath
+  if (base) app.use((req, _res, next) => {
+    if (req.url === base || req.url.startsWith(`${base}/`) || req.url.startsWith(`${base}?`)) {
+      const rest = req.url.slice(base.length)
+      req.url = req.originalUrl = rest.startsWith('/') ? rest : `/${rest}`
+    }
+    next()
+  })
   // blob: is how a picked logo is read in the browser before it is shrunk
   app.use(helmet({ contentSecurityPolicy: { directives: { 'img-src': ["'self'", 'data:', 'blob:'] } } }))
   app.use('/api/stripe', stripeRouter)   // first: it reads the raw body

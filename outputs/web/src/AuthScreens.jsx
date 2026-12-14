@@ -3,6 +3,7 @@ import { ProductArt } from './art/art.jsx'
 import { useAuth } from './auth.jsx'
 import { APP_NAME } from '../shared/app.js'
 import { Err } from './kit.jsx'
+import { at } from './base.js'
 
 const ERRORS = {
   not_invited: 'That Google account has not been invited. Ask an owner for an invitation.',
@@ -11,7 +12,7 @@ const ERRORS = {
 }
 
 // Opens in a new tab, so nothing typed into the form (or the invitation link) is lost.
-const Doc = ({ to, children }) => <a href={`/legal/${to}`} target="_blank" rel="noopener">{children}</a>
+const Doc = ({ to, children }) => <a href={at(`/legal/${to}`)} target="_blank" rel="noopener">{children}</a>
 
 function Agree() {
   return <p className="muted"><small>By creating an account you agree to our <Doc to="terms">Terms of use</Doc> and <Doc to="data-processing">Data processing agreement</Doc>. Our <Doc to="privacy">Privacy notice</Doc> explains how we use your information.</small></p>
@@ -37,7 +38,7 @@ export default function AuthScreens() {
   const [msg, setMsg] = useState(auth.link.verify ? { ok: 'Confirming your email…' } : auth.link.error ? { err: ERRORS[auth.link.error] || 'Sign-in failed. Please try again.' } : null)
   const [busy, setBusy] = useState(false)
   const [cfg, setCfg] = useState({ google: false, registration: false })
-  useEffect(() => { fetch('/api/auth/oauth/providers').then((r) => r.json()).then((d) => d.ok && setCfg(d)).catch(() => {}) }, [])
+  useEffect(() => { fetch(at('/api/auth/oauth/providers')).then((r) => r.json()).then((d) => d.ok && setCfg(d)).catch(() => {}) }, [])
   // Landing from the emailed confirmation link: finish sign-up automatically.
   useEffect(() => {
     if (!auth.link.verify) return
@@ -61,7 +62,7 @@ export default function AuthScreens() {
           <Field label="Email" name="email" type="email" autoComplete="username" required />
           <PasswordField label="Password" name="password" autoComplete="current-password" required />
           <button className="btn primary full" disabled={busy}>Sign in</button>
-          {cfg.google && <a className="btn full" href="/api/auth/oauth/google/start">Sign in with Google</a>}
+          {cfg.google && <a className="btn full" href={at('/api/auth/oauth/google/start')}>Sign in with Google</a>}
           {cfg.registration && <button type="button" className="textlink" onClick={() => { setMode('register'); setMsg(null) }}>Create an account</button>}
           <button type="button" className="textlink" onClick={() => { setMode('forgot'); setMsg(null) }}>Forgot password?</button>
         </form>
@@ -80,7 +81,7 @@ export default function AuthScreens() {
           <PasswordField label="Password (12+ characters)" name="password" minLength={12} autoComplete="new-password" required />
           <Agree />
           <button className="btn primary full" disabled={busy}>Create account</button>
-          {cfg.google && <a className="btn full" href="/api/auth/oauth/google/start">Sign up with Google</a>}
+          {cfg.google && <a className="btn full" href={at('/api/auth/oauth/google/start')}>Sign up with Google</a>}
           <button type="button" className="textlink" onClick={() => { setMode('signin'); setMsg(null) }}>Already have an account? Sign in</button>
         </form>
       )}
@@ -117,7 +118,7 @@ export default function AuthScreens() {
         </form>
       )}
 
-      <footer className="links"><small><a href="/legal/terms">Terms</a></small><small><a href="/legal/privacy">Privacy</a></small></footer>
+      <footer className="links"><small><a href={at('/legal/terms')}>Terms</a></small><small><a href={at('/legal/privacy')}>Privacy</a></small></footer>
     </div></main>
   )
 }

@@ -25,7 +25,7 @@ async function price() {
 }
 
 async function portal() {
-  const origin = config.appOrigin
+  const origin = config.appUrl
   const settings = {
     features: {
       customer_update: { enabled: true, allowed_updates: ['email', 'name', 'address'] },

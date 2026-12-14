@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useAuth } from './auth.jsx'
 import { Btn, Err, Field, Form, Panel, toast, useSave } from './kit.jsx'
+import { at } from './base.js'
 
 const sure = async (answer) => { const r = await answer; if (!r.ok) throw new Error(r.error || 'That did not work. Try again.'); return r }
 
@@ -16,7 +17,7 @@ export default function Account() {
   const erase = () => remove(async () => {
     await sure(deleteAccount(del))
     for (const k of Object.keys(sessionStorage)) if (k.startsWith('agent-chat-')) sessionStorage.removeItem(k)
-    window.location.assign('/')
+    window.location.assign(at('/'))
   })
   return (
     <Panel title="Password and account" icon="person">

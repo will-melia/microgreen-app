@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import Icon from './art/icons.jsx'
 import { dayName, fmtDay, isoToday, num } from './lib.js'
+import { at } from './base.js'
 
 // The pieces every page is built from. Learn one of each and you know the whole app: a panel slides in from the side, a tile is tapped to add one,
 // a stepper changes a number, and anything done with one tap can be undone from the message at the bottom.
@@ -16,7 +17,7 @@ const drop = (id) => change({ toasts: bus.toasts.filter((t) => t.id !== id) })
 /** Say what just happened. `undo` puts it back; `bad` is for something that went wrong. */
 export function toast(text, { undo, action, bad = false } = {}) {
   const id = ++bus.n
-  if (bad && !action && /\bupgrade\b/i.test(text)) action = { label: 'Upgrade', run: () => window.location.assign('/setup/billing') }      // a trial limit
+  if (bad && !action && /\bupgrade\b/i.test(text)) action = { label: 'Upgrade', run: () => window.location.assign(at('/setup/billing')) }      // a trial limit
   change({ toasts: [...bus.toasts.slice(-2), { id, text, undo, action, bad }] })
   setTimeout(() => drop(id), undo || action ? 9000 : bad ? 7000 : 3500)
 }
@@ -232,6 +233,6 @@ export function useSave() {
   const run = async (fn) => { setBusy(true); setErr(null); try { return (await fn()) ?? true } catch (e) { setErr(e.message || 'That did not save.') } finally { setBusy(false) } }
   return [run, busy, err, setErr]
 }
-export const Err = ({ msg }) => (msg ? <p role="alert" className="say bad"><Icon name="alert" />{msg}{/\bupgrade\b/i.test(msg) && <a href="/setup/billing">Upgrade</a>}</p> : null)
+export const Err = ({ msg }) => (msg ? <p role="alert" className="say bad"><Icon name="alert" />{msg}{/\bupgrade\b/i.test(msg) && <a href={at('/setup/billing')}>Upgrade</a>}</p> : null)
 /** <form> whose Enter key saves. */
 export const Form = ({ onSave, children, id }) => <form id={id} className="form" onSubmit={(e) => { e.preventDefault(); onSave() }}>{children}</form>

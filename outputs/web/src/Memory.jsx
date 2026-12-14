@@ -7,6 +7,7 @@ import { Btn, Chips, Empty, Err, Field, Form, Head, More, Panel, Seg, Sheet, Tag
 import { NONE, addDays, fmtDay, isoToday, plural } from './lib.js'
 import { download } from './pdf.js'
 import './Memory.css'
+import { at } from './base.js'
 
 // What the assistant remembers, laid out to read and change. The words say "notes", "pages" and "folders"; the rules are the server's
 // (server/agent/memory/), so the assistant and this page can never disagree. Every change here is listed under "Recent changes" with an Undo.
@@ -50,7 +51,7 @@ const when = (at) => new Date(at).toLocaleString('en-GB', { timeZone: 'Europe/Lo
 const flatten = (folders) => folders.flatMap((f) => [{ path: f.path, description: f.description }, ...flatten(f.folders)])
 
 async function downloadAll() {
-  const get = () => fetch(`${BASE}/export`, { headers: authHeader() })
+  const get = () => fetch(at(`${BASE}/export`), { headers: authHeader() })
   let r = await get()
   if (r.status === 401) { await api(BASE); r = await get() }                    // api() renews a sign-in that has run out
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The download did not work. Try again.')

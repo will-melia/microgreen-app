@@ -149,7 +149,7 @@ router.post('/register', slowLimit, async (req, res) => {
   const hash = await hashPassword(password)                  // always hashed: same timing for new and existing emails
   const { rows: [existing] } = await pool.query('select 1 from users where lower(email)=$1', [email])
   if (existing) {
-    sendMail({ to: email, subject: `${APP_NAME} sign-up`, text: `Someone tried to register with this email, but it already has an account.\nSign in, or reset your password if you've forgotten it: ${config.appOrigin}/\n\nIf this wasn't you, ignore this email.` })
+    sendMail({ to: email, subject: `${APP_NAME} sign-up`, text: `Someone tried to register with this email, but it already has an account.\nSign in, or reset your password if you've forgotten it: ${config.appUrl}/\n\nIf this wasn't you, ignore this email.` })
       .catch((e) => console.error('mail failed:', e.message))
   } else {
     const raw = newOpaqueToken()
@@ -161,7 +161,7 @@ router.post('/register', slowLimit, async (req, res) => {
         [email, name, ph || null, hash, hashToken(raw), config.verifyTtlSec])
     })
     await audit('registration_requested', { req })
-    sendMail({ to: email, subject: `Confirm your ${APP_NAME} account`, text: `Hi ${name},\n\nConfirm your email to finish creating your account (link valid 24 hours):\n${config.appOrigin}/#verify=${raw}\n\nIf you didn't sign up, ignore this email.` })
+    sendMail({ to: email, subject: `Confirm your ${APP_NAME} account`, text: `Hi ${name},\n\nConfirm your email to finish creating your account (link valid 24 hours):\n${config.appUrl}/#verify=${raw}\n\nIf you didn't sign up, ignore this email.` })
       .catch((e) => console.error('mail failed:', e.message))
   }
   res.status(202).json({ ok: true, message: 'Check your email to finish creating your account.' })
@@ -201,7 +201,7 @@ router.post('/password/forgot', slowLimit, async (req, res) => {
       // Token goes in the URL fragment: never sent to servers, proxies or Referer headers.
       sendMail({
         to: u.email, subject: `Reset your ${APP_NAME} password`,
-        text: `Use this link within 30 minutes to choose a new password:\n${config.appOrigin}/#reset=${raw}\n\nIf you didn't ask for this, ignore this email.`,
+        text: `Use this link within 30 minutes to choose a new password:\n${config.appUrl}/#reset=${raw}\n\nIf you didn't ask for this, ignore this email.`,
       }).catch((e) => console.error('mail failed:', e.message))
     }
   }
