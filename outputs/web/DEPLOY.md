@@ -23,7 +23,8 @@ passes on the front page.
   `EMAIL_SIGNUP=false` (Google sign-up only until email works; remove it then), `DATABASE_URL=${{Postgres.DATABASE_URL}}`, `MAIL_FROM`, `GOOGLE_CLIENT_ID`.
 - Google sign-in accepts `https://www.curriotthillfarm.co.uk/tracker/api/auth/oauth/google/callback`.
 - Resend has the domain `curriotthillfarm.co.uk` (Ireland); its DNS records are below.
-- `tracker` builds from `will-melia/microgreen-app`, branch `trial-and-payments`; Railway's GitHub app can see that
+- `tracker` builds from `will-melia/microgreen-app`, branch `main` (changed by the owner on 16 December 2026; it was
+  `trial-and-payments`); Railway's GitHub app can see that
   repository only.
 - The secrets are Railway *shared* variables, linked to `tracker`. The app is running.
 - The farm website is published with the `/tracker` pass-through (Pages secrets `TRACKER_URL`, `TRACKER_SECRET`).
@@ -65,4 +66,4 @@ version 18; the Mac has 14). It keeps 30 days in `~/microgreen-backups`.
 
 - The tracker shares an address with the farm website, so a script added to the website could act as someone signed in to
   the tracker. Only add scripts you trust.
-- A push to `trial-and-payments` may deploy to Railway.
+- A push to `main` deploys to Railway, so it goes live.
