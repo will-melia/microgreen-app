@@ -3,7 +3,7 @@ import { at } from './base.js'
 
 // The browser's side of the assistant. The server side is server/agent/chat.js; `page` tells it which page the question was asked on.
 //   request   { message, chat_id, page, history: [{ role: 'user' | 'assistant', text }] }   (history = the last few turns)
-//   answer    newline-delimited JSON activity, step, returned (what a step's tool gave back) and reply events, or a stream of plain text (content-type text/plain: each chunk is appended as it arrives)
+//   answer    newline-delimited JSON activity, step and reply events, or a stream of plain text (content-type text/plain: each chunk is appended as it arrives)
 //             or JSON { ok: true, reply } / { ok: false, error }
 //   402 means the AI allowance is used up (code 'ai_limit'); 404 means the assistant is not switched on on this server.
 
@@ -26,7 +26,6 @@ export async function askAgent({ message, chatId, page, history }, { onText, onA
     throw new AgentError('I could not reach the server. Check your connection and try again.', 'offline')
   }
   const type = r.headers.get('content-type') ?? ''
-  const tools = new Map()
   if (r.ok && type.includes('application/x-ndjson')) {
     const events = r.body.pipeThrough(new TextDecoderStream())
     let buffer = ''
@@ -38,16 +37,7 @@ export async function askAgent({ message, chatId, page, history }, { onText, onA
         const event = JSON.parse(line)
         if (event.error) throw new AgentError(event.error, event.code === 'ai_limit' ? 'tokens' : undefined)
         if (event.activity) onActivity?.(event.activity)
-        if (event.step) {
-          tools.set(event.step.id, event.step.tool)
-          console.log(`[assistant] calling ${event.step.tool}`, event.step)
-          onStep?.(event.step)
-        }
-        if (event.returned) {
-          let { output } = event.returned
-          try { output = JSON.parse(output) } catch { /* shown as it came */ }
-          console.log(`[assistant] ${tools.get(event.returned.id) ?? 'tool'} returned`, output)
-        }
+        if (event.step) onStep?.(event.step)
         if (typeof event.reply === 'string') return event.reply
       }
     }

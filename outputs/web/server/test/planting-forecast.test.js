@@ -16,7 +16,7 @@ const { marginSuggestion } = await import('../planting-forecast/checks.js')
 const day = (n = 0) => addDays(todayIso(), n)
 const checked = (r, code = 200) => { assert.equal(r.status, code, r.error); return r }
 
-let crop, fake, prompt, modelAnswer, failure, calls, hold, receivedForecast
+let crop, fake, prompt, modelAnswer, failure, calls, hold, receivedForecast, forecasts = 0
 before(async () => {
   await setup()
   crop = await mkCatalogueCrop('forecast')
@@ -26,6 +26,15 @@ before(async () => {
     req.on('end', async () => {
       calls++
       const body = JSON.parse(raw)
+      if (body.tools && body.messages.some((m) => m.role === 'user' && m.content === 'make two changes')) {
+        const done = body.messages.filter((m) => m.role === 'tool').length
+        if (done === 1) await new Promise((resolve) => setTimeout(resolve, 2500))       // longer than the forecast's own delay
+        const reply = done < 2 ? { tool_calls: [{ index: 0, id: 'change-' + done, type: 'function', function: { name: 'run_tool', arguments: JSON.stringify({
+          name: 'change_expected_order', args: { customer: 'Irregular Cafe', product: 'Box', delivery_date: day(10), qty: 4 + done } }) } }] }
+          : { content: 'Both changed.' }
+        res.writeHead(200, { 'content-type': 'text/event-stream' }).end(`data: ${JSON.stringify({ choices: [{ delta: reply }] })}\n\ndata: [DONE]\n\n`)
+        return
+      }
       if (body.tools) {
         const run = body.messages.some((m) => m.role === 'user' && m.content === 'run the forecast')
         const response = body.messages.find((m) => m.role === 'tool')
@@ -42,6 +51,7 @@ before(async () => {
         return
       }
       if (failure) { res.writeHead(503).end(); return }
+      if (body.messages[0].content.startsWith('Forecast unplaced orders')) forecasts++
       prompt = JSON.parse(body.messages.at(-1).content)
       if (hold && prompt.customers[0].id === hold.id) await hold.gate
       res.writeHead(200, { 'content-type': 'application/json' })
@@ -541,6 +551,50 @@ test('chat follows a queued replacement through commit without publishing the su
   assert.ok(events.some((e) => e === 'Forecast queued'))
   assert.ok(events.some((e) => e === 'Saving predictions'))
   assert.equal((await as(u).q('select id from planting_forecast_runs')).length, 1)
+})
+
+test('a change while the model is working stops that run at once, and a change that makes no difference leaves it', { timeout: 20000 }, async () => {
+  const { u, db, prediction, customer, second, order } = await farm('stale-run')
+  const { queueForecast } = await import('../planting-forecast/store.js')
+  const { settledForecast } = await import('../agent/forecast.js')
+  const wait = (ms, value) => new Promise((resolve) => setTimeout(resolve, ms, value))
+  checked(await settings(u, { forecast_enabled: true }))
+  modelAnswer = [prediction]
+  failure = false
+  let release
+  hold = { id: customer, gate: new Promise((resolve) => { release = resolve }) }
+  const before = calls
+  const first = refreshForecast(db, u.id)
+  while (calls === before) await wait(20)
+
+  queueForecast(db, u.id)
+  assert.equal(await Promise.race([first, wait(2500, 'still running')]), 'still running')
+
+  await order(second, day(6), 2)
+  queueForecast(db, u.id)
+  assert.equal((await first).state, 'updating')          // without the model ever answering
+  hold = null
+  release()
+  assert.equal((await settledForecast(db, day())).state, 'ready')
+  const runs = await as(u).q('select failed from planting_forecast_runs')
+  assert.deepEqual(runs.map((r) => r.failed), [false])
+})
+
+test('several changes in one chat are forecast together, once', { timeout: 30000 }, async () => {
+  const { u, db, prediction } = await farm('one-run')
+  checked(await settings(u, { forecast_enabled: true }))
+  modelAnswer = [prediction]
+  failure = false
+  await refreshForecast(db, u.id)
+  const before = forecasts
+  process.env.NODE_ENV = 'development'                  // the automatic run after a change is switched off under test
+  try {
+    const r = await fetch(url() + '/api/agent/chat', { method: 'POST', body: JSON.stringify({ message: 'make two changes' }),
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + u.token } })
+    assert.match(await r.text(), /Both changed/)
+    await new Promise((resolve) => setTimeout(resolve, 2500))
+  } finally { process.env.NODE_ENV = 'test' }
+  assert.equal(forecasts - before, 1)
 })
 
 test('model gets six farm-wide weeks and a separate week to date, with only the target history', async () => {

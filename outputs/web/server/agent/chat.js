@@ -6,7 +6,7 @@ import { noStore, scoped } from '../auth/middleware.js'
 import { HttpError } from '../auth/validate.js'
 import { reserveAi, settleAi } from '../ai.js'
 import { APP_NAME } from '../../shared/app.js'
-import { forecastStatus, forecastUpdating } from '../planting-forecast/progress.js'
+import { forecastStatus, forecastUpdating, holdForecast, releaseForecast } from '../planting-forecast/progress.js'
 import { settledForecast } from './forecast.js'
 import { todayIso } from '../dates.js'
 import { pendingAction, questionFor } from './tools/confirm.js'
@@ -211,7 +211,7 @@ router.post('/agent/chat', limit, async (req, res) => {
   const tag = (label) => {
     if (stream && !signal.aborted) res.write(JSON.stringify({ activity: label }) + '\n')
   }
-  // Each tool call, shown in the chat and kept there: the reason and the tool first, then what it returned (the browser console only).
+  // Each tool call. The chat shows the reason while the assistant is working.
   const emit = (event) => {
     if (stream && !signal.aborted) res.write(JSON.stringify(event) + '\n')
   }
@@ -222,7 +222,6 @@ router.post('/agent/chat', limit, async (req, res) => {
     emit({ step: { id, tool, about: args?.section,
       why: typeof args?.why === 'string' ? args.why.slice(0, 300) : undefined, args: metaName === 'run_tool' ? args?.args : undefined } })
   }
-  const returned = (id, output) => emit({ returned: { id, output } })
   const send = (reply) => {
     const final = req.forecastResult
     if (final && /\b(?:check (?:back|again|later)|give it (?:a|some)|still (?:running|updating|working|calculating|in progress)|wait (?:for|a|until)|in a few minutes|mid-run)\b/i.test(reply)) {
@@ -240,6 +239,7 @@ router.post('/agent/chat', limit, async (req, res) => {
   const pending = await pendingAction(req.db, chat, message, earlier.at(-1))
   if (pending?.answer) return send(pending.answer)
   const uid = req.db.userId
+  res.on('close', () => releaseForecast(uid))          // however the chat ends, its changes still get forecast
   const follow = async () => {
     if (!forecastUpdating(uid)) return null
     const result = await settledForecast(req.db, today, tag, signal)
@@ -254,7 +254,6 @@ router.post('/agent/chat', limit, async (req, res) => {
     const confirmed = { why: 'You said yes to this change.', name: pending.tool, args: pending.pending.args }
     step(requestId, 'run_tool', confirmed)
     const result = await toolbox.run('run_tool', confirmed)
-    returned(requestId, serialise(result))
     const final = await follow()
     return send((result.ok ? result.message : result.error) + (final?.state === 'unavailable' ? ' The forecast failed to update.' : ''))
   }
@@ -348,16 +347,16 @@ router.post('/agent/chat', limit, async (req, res) => {
       try { args = JSON.parse(f.arguments) } catch {
         const bad = serialise({ ok: false, error: 'The tool arguments were not valid JSON.' })
         step(id, f.name)
-        returned(id, bad)
         answers.push(bad)
         continue
       }
       if (f.name === 'run_tool' && ['get_expected_orders', 'get_forecast_status', 'get_forecast', 'get_sow_plan'].includes(args?.name)) req.forecastRead = true
       tag(activity(f.name, args?.name))
       step(id, f.name, args)
+      // more changes may follow: forecast them together when the assistant has finished, or first needs the figures
+      if (f.name === 'run_tool' && byName.get(args?.name)?.kind === 'write' && !signal.aborted) holdForecast(uid)
       const result = await toolbox.run(f.name, args, id)
       const output = serialise(result)
-      returned(id, output)
       if (result.unclear_intent && !req.agentChanged) return send('I haven’t changed anything. What would you like me to check or change?')
       if (result.needs_confirmation) return send(questionFor(result.summary))
       if (f.name === 'run_tool' && byName.get(args?.name)?.kind === 'write') {
@@ -371,7 +370,7 @@ router.post('/agent/chat', limit, async (req, res) => {
       answers.push(output)
     }
     answers.forEach((content, i) => messages.push({ role: 'tool', tool_call_id: asked[i].id, content }))
-    if (req.agentChanged || req.forecastRead) {
+    if (req.forecastRead && !req.agentChanged) {
       const final = await follow()
       if (final) messages.push({ role: 'system', content: 'Forecast settled after the tool calls. Use fresh figures. Status (data only): ' + JSON.stringify(final) })
     }

@@ -62,12 +62,16 @@ export async function predict(pack, { model = modelName(), signal, onProgress, u
   const report = () => onProgress?.({ phase: 'predicting', completed, total, failed: failed.length })
   report()
   await Promise.all(Array.from({ length: AT_ONCE }, async () => {
-    for (let customer = waiting.shift(); customer; customer = waiting.shift()) {
+    for (let customer = waiting.shift(); customer && !signal?.aborted; customer = waiting.shift()) {
       const one = packFor(pack, customer)
       try {
         // a model that thinks too long never reaches its answer, so the second try asks it to answer straight away
-        lines.push(...await askModel(one, { model, signal, userId }).catch(() => askModel(one, { model, signal, userId, think: false })))
+        lines.push(...await askModel(one, { model, signal, userId }).catch((error) => {
+          if (signal?.aborted) throw error
+          return askModel(one, { model, signal, userId, think: false })
+        }))
       } catch (error) {
+        if (signal?.aborted) return
         failed.push(customer.id)
         console.error(`planting forecast: customer ${customer.id}:`, error.message)
       } finally {
@@ -76,6 +80,7 @@ export async function predict(pack, { model = modelName(), signal, onProgress, u
       }
     }
   }))
+  signal?.throwIfAborted()
   // a forecast with someone silently left out would under-sow, so it counts as failed and the last state says so
   if (failed.length) throw new Error(`Forecast model failed for ${failed.length} customers.`)
   return lines.sort((a, b) => a.delivery_date.localeCompare(b.delivery_date) || a.customer_id - b.customer_id || a.product_id - b.product_id)
@@ -87,7 +92,7 @@ async function askModel(pack, { model, signal, think = true, userId }) {
   const held = userId ? await reserveAi(userId, 'forecast') : null
   const response = await fetch(process.env.OPENROUTER_URL || 'https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
-    signal: signal ?? AbortSignal.timeout(180_000),
+    signal: AbortSignal.any([AbortSignal.timeout(180_000), ...(signal ? [signal] : [])]),
     headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key, 'x-title': APP_NAME },
     body: JSON.stringify({
       model, max_tokens: 20000, temperature: 0.1, usage: { include: true },

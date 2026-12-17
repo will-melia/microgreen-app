@@ -143,14 +143,9 @@ export default function Agent() {
             )}
             {messages.map((m) => (
               <div key={m.id} className={`agent-msg ${m.role}${m.error ? ' bad' : ''}`}>
-                {m.steps && (
+                {m.pending && m.steps?.some((s) => s.why) && (
                   <ol className="agent-steps">
-                    {m.steps.map((s) => (
-                      <li key={s.id}>
-                        {s.why && <span>{s.why}</span>}
-                        <code>{s.tool}{s.about ? ` · ${s.about}` : ''}</code>
-                      </li>
-                    ))}
+                    {m.steps.filter((s) => s.why).map((s) => <li key={s.id}>{s.why}</li>)}
                   </ol>
                 )}
                 {m.pending && m.activity && <span className="agent-activity">{m.activity}</span>}

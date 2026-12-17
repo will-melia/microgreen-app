@@ -14,6 +14,12 @@ function changed(uid) {
   changes.emit(uid)
 }
 
+// The assistant holds the automatic run back while it is still making changes, so they are forecast together, once.
+const held = new Set()
+export const holdForecast = (uid) => { held.add(uid) }
+export const releaseForecast = (uid) => { held.delete(uid) }
+export const forecastHeld = (uid) => held.has(uid)
+
 export function markQueued(uid, value) {
   if (value) {
     queued.add(uid)
@@ -92,6 +98,7 @@ function activity(p) {
 // Stream changes and a keepalive during long individual predictions. Stop
 // listening on disconnect, without cancelling work shared with other pages.
 export function waitForForecast(uid, tag = () => {}, signal) {
+  releaseForecast(uid)      // someone is waiting for the answer, so it cannot be held back any longer
   if (!forecastUpdating(uid) || signal?.aborted) return Promise.resolve()
   return new Promise((resolve) => {
     function finish() {
