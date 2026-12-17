@@ -100,6 +100,7 @@ export function TrayPanel({ g, planned, onClose }) {
   const today = isoToday()
   const canSnip = g.parts?.[0]?.snipped_g !== undefined
   const seedBatches = [...new Set((g.parts ?? []).map((p) => p.seed_batch_ref).filter(Boolean))].join(', ')
+  const how = [...new Set((g.parts ?? []).map((p) => wayName({ seed: p.seed_g_per_tray == null ? '' : Number(p.seed_g_per_tray), medium: p.medium })).filter(Boolean))].join(' / ')
   const [mode, setMode] = useState(planned?.snip && !planned.whole ? 'snip' : 'harvest')
   const [cutG, setCutG] = useState(planned?.snip ?? '')
   const [n, setN] = useState(planned?.trays ?? (g.suggest || g.trays_remaining))
@@ -123,7 +124,7 @@ export function TrayPanel({ g, planned, onClose }) {
     if (ok) onClose()
   }
   return (
-    <Sheet tone={mode === 'harvest' ? 'harvest' : 'money'} title={shortName(g.crop_name)} sub={<><WeekTag tag={tag} /> {`Sown ${fmtDay(g.sown)} · day ${g.age}${g.total ? ` of ${g.total}` : ''}${g.due ? ` · normally ready ${fmtDay(g.due)}` : ''}${seedBatches ? ` · seed batch ${seedBatches}` : ''}`}</>} art={<CropArt crop={crop} size={48} />} onClose={onClose}
+    <Sheet tone={mode === 'harvest' ? 'harvest' : 'money'} title={shortName(g.crop_name)} sub={<><WeekTag tag={tag} /> {`Sown ${fmtDay(g.sown)} · day ${g.age}${g.total ? ` of ${g.total}` : ''}${g.due ? ` · normally ready ${fmtDay(g.due)}` : ''}${how ? ` · ${how}` : ''}${seedBatches ? ` · seed batch ${seedBatches}` : ''}`}</>} art={<CropArt crop={crop} size={48} />} onClose={onClose}
       foot={mode === 'snip' ? <Btn kind="tone" className="full" icon="harvest" disabled={!(cutG > 0) || on > today} onClick={go}>{on > today ? `Planned for ${fmtDay(on)}: record it then` : `Snip ${cutG > 0 ? grams(Number(cutG)) : ''}, the tray stays`}</Btn> : mode !== 'fix' && <Btn kind={mode === 'harvest' ? 'tone' : 'danger'} className="full" icon={mode === 'harvest' ? 'harvest' : 'trash'} disabled={!(n > 0) || future} onClick={go}>{future ? `Planned for ${fmtDay(on)}: record it then` : mode === 'harvest' ? (lost ? `Harvest ${Number(n) || 0} · throw away ${lost}` : `Harvest ${plural(Number(n) || 0, 'tray')}`) : `Throw away ${plural(Number(n) || 0, 'tray')}`}</Btn>}>
       <TrayArt crop={crop} grown={g.grown} covered={g.covered} className="big" />
       <Chips label="What to do" value={mode} onChange={setMode} options={[['harvest', 'Harvest', 'harvest'], ...(canSnip ? [['snip', 'Snip', 'harvest']] : []), ['bin', 'Throw away', 'trash'], ['fix', 'Change', 'edit']]} />

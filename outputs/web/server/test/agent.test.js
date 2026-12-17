@@ -5,7 +5,8 @@ import { call, mkCatalogueCrop, mkUser, setup, teardown, url } from './helpers.j
 import { TOOLS, runTool } from '../agent/tools.js'
 import { MEMORY_TOOLS } from '../agent/memory/tools.js'
 import { addDays, todayIso } from '../dates.js'
-import { groupsPrompt, metaDefinitions } from '../agent/tools/toolbox.js'
+import { metaDefinitions } from '../agent/tools/toolbox.js'
+import { toolsPrompt } from '../agent/tools/listing.js'
 
 // The assistant's chat, against a pretend model service (no key, no money, no network).
 // The pretend model: "look up <words>" makes it ask find_customers for those words, then repeat what came back;
@@ -49,11 +50,11 @@ before(async () => {
         if (!prior.length) run('book_customer_holiday', { customer: 'The Orchard', first_day: todayIso(), last_day: addDays(todayIso(), 6) })
         else words('The details of every delivery. '.repeat(14))
       }
-      else if (look && !prior.length) ask('find_tools', { query: 'look up customers' })
+      else if (look && !prior.length) ask('open_section', { section: 'customers' })
       else if (look && prior.length === 1) run('find_customers', { text: look[1] })
       else if (look) words('Found: ', lastMsg.content)
       else if (/plant 6 radish/.test(question)) {
-        if (!prior.length) ask('find_tools', { query: 'I planted 6 trays of radish' })
+        if (!prior.length) ask('open_section', { section: 'sowing' })
         else if (prior.length === 1) {
           words('Done: premature.')
           run('sow_trays', { rows: [{ crop: 'Chat Radish', trays: 6 }] })
@@ -118,7 +119,7 @@ test('every question goes with a fresh farm picture, the page they are on, and t
   assert.deepEqual(seen.body.tools, metaDefinitions)
   const estimate = (content) => Math.ceil(content.length / 4)
   const definitionsBefore = estimate(JSON.stringify([...TOOLS, ...MEMORY_TOOLS]))
-  const definitionsAfter = estimate(JSON.stringify(metaDefinitions) + groupsPrompt())
+  const definitionsAfter = estimate(JSON.stringify(metaDefinitions) + toolsPrompt())
   assert.ok(definitionsAfter < definitionsBefore)
   console.log(`Assistant prompt estimate: ${estimate(system)} tokens including the farm picture and memory, ${definitionsBefore} → ${definitionsAfter} for discovery definitions and group list (characters ÷ 4).`)
   assert.equal(seen.body.tool_choice, 'auto')
@@ -150,8 +151,8 @@ test('finds sowing on demand, writes it as the owner, and reports success after 
   assert.equal(r.status, 200)
   assert.equal(await r.text(), 'Done: Sowed 6 trays of Chat Radish today.')
   assert.equal(bodies.length, 3)
-  assert.ok(bodies.every((body) => body.tools.length === 4))
-  assert.ok(JSON.parse(bodies[1].messages.at(-1).content).tools.slice(0, 3).some(({ name }) => name === 'sow_trays'))
+  assert.ok(bodies.every((body) => body.tools.length === 2))
+  assert.ok(JSON.parse(bodies[1].messages.at(-1).content).tools.some((line) => line.startsWith('sow_trays(')))
   assert.ok((await call(u, 'GET', '/api/plantings')).plantings.some((row) => row.crop_id === crop_id && row.trays === 6))
   assert.equal((await call(other, 'GET', '/api/plantings')).plantings.length, 0)
 })
@@ -247,7 +248,12 @@ test('activity follows actual tools and stream failures end with an error', asyn
     return (await r.text()).trim().split('\n').map((line) => JSON.parse(line))
   }
   const answer = await events('look up zebra kitchen')
-  assert.deepEqual(answer.slice(0, -1), ['Checking farm records', 'Finding actions', 'Checking customers'].map((activity) => ({ activity })))
+  assert.deepEqual(answer.filter((event) => event.activity).map((event) => event.activity), ['Checking farm records', 'Finding actions', 'Checking customers'])
+  const steps = answer.filter((event) => event.step).map((event) => event.step)
+  assert.equal(steps[0].tool, 'open_section')
+  assert.notEqual(steps[1].tool, 'run_tool')                                  // the action itself is named, not the helper that ran it
+  assert.deepEqual(answer.filter((event) => event.returned).map((event) => event.returned.id), steps.map((s) => s.id))
+  assert.equal(JSON.parse(answer.find((event) => event.returned).returned.output).ok, true)
   assert.match(answer.at(-1).reply, /^Found:/)
   assert.match((await events('please fail')).at(-1).error, /service/)
   const partial = await events('save then disconnect')

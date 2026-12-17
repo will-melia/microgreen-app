@@ -49,11 +49,11 @@ export default [
       groups: list(object(sowGroup, ['trays']), { minItems: 1, maxItems: 12 }),
       trial: object({ title: text(), variable: text() }),
     }, ['crop']), { minItems: 1, maxItems: 60 }) }, ['rows']),
-    (result, a, prepared, ctx) => `Sowed ${result.trays} tray${result.trays === 1 ? '' : 's'} of ${a.rows.map(({ crop }) => crop).join(', ')} ${a.on && a.on !== ctx.today ? `on ${a.on}` : 'today'}.`,
+    (result, a, prepared, ctx) => `Sowed ${result.trays} tray${result.trays === 1 ? '' : 's'} of ${a.rows.map(({ crop }) => crop).join(', ')} ${a.on && a.on !== ctx.today ? `on ${a.on}` : 'today'}.${result.trials?.length ? ' Started a trial.' : ''}`,
     async ({ on, rows }, ctx) => ({
       key: ctx.key, on,
       rows: await Promise.all(rows.map(async ({ crop, groups, trial, expect_sown, ...single }) => ({
-        crop_id: await ctx.resolve.pick('crop', crop), trial, expect_sown,
+        crop_id: await ctx.resolve.pick('crop', crop), trial: trial && { ...trial, one_way: true }, expect_sown,
         groups: await Promise.all((groups ?? [single]).map((entry) => viaName(entry, ctx))),
       }))),
     }), { undo: native, example: { rows: [{ crop: 'Radish', trays: 6 }] } }),
@@ -75,7 +75,7 @@ export default [
     }, { undo: native }),
   simple(group, 'record_loss', 'POST', '/trays/outcome', 'Record trays lost, spoiled or thrown away.',
     ['threw away trays', 'lost trays', 'mouldy trays', 'log loss', 'discard trays', 'wasted trays'],
-    object({ ...target, ...loss }, ['trays', 'reason']), (_r, a) => `Recorded ${a.trays} lost tray${a.trays === 1 ? '' : 's'}.`,
+    object({ ...target, ...loss }, ['trays', 'reason']), (r, a) => `Recorded ${a.trays} lost tray${a.trays === 1 ? '' : 's'}.${(r.stopped ?? []).map((t) => ` Stopped the trial "${t.title}".`).join('')}`,
     async (a, ctx) => outcome(a, ctx, await targetIds(a, ctx), { losses: [{ trays: a.trays, reason: a.reason, notes: a.notes }] }),
     { undo: native }),
   simple(group, 'add_harvest_record', 'POST', '/harvests', 'Add a standalone harvest entry to growing history.',

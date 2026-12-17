@@ -5,6 +5,7 @@ import 'dotenv/config'
 import assert from 'node:assert/strict'
 
 process.env.NODE_ENV = 'test'
+process.env.AGENT_EVAL_LOG = process.env.TEST_EVAL_LOG ?? ''          // test questions never go into the real eval log
 process.env.DATABASE_URL = process.env.TEST_DATABASE_URL || 'postgresql://willmelia@localhost:5432/microgreen_test'
 assert.match(process.env.DATABASE_URL, /_test$/, 'refusing to run tests against a non-test database')
 

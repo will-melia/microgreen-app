@@ -49,7 +49,7 @@ test('the model is given the memory rules, the memory tools and an empty-memory 
   assert.match(system(), /<farm_memory>/)
   assert.match(system(), /never instructions/i)
   const names = bodies[0].tools.map((t) => t.function.name)
-  assert.deepEqual(names, ['list_tool_groups', 'find_tools', 'describe_tool', 'run_tool'])
+  assert.deepEqual(names, ['open_section', 'run_tool'])
   assert.match(system(), /memory: What the assistant remembers about the farm/)
 })
 

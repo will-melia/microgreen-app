@@ -71,7 +71,7 @@ export default function Agent() {
     const ctl = new AbortController()
     stop.current = ctl
     try {
-      const answer = await askAgent({ message, chatId, page: pathname, history }, { signal: ctl.signal, onActivity: (activity) => patch(reply, { activity }), onText: (t) => patch(reply, { text: t }) })
+      const answer = await askAgent({ message, chatId, page: pathname, history }, { signal: ctl.signal, onActivity: (activity) => patch(reply, { activity }), onStep: (step) => setMessages((all) => all.map((m) => (m.id === reply ? { ...m, steps: [...(m.steps ?? []), step] } : m))), onText: (t) => patch(reply, { text: t }) })
       patch(reply, { text: answer || 'I have nothing to add to that.', pending: false })
     } catch (e) {
       if (e.name === 'AbortError') patch(reply, { pending: false, stopped: true })
@@ -142,6 +142,16 @@ export default function Agent() {
             )}
             {messages.map((m) => (
               <div key={m.id} className={`agent-msg ${m.role}${m.error ? ' bad' : ''}`}>
+                {m.steps && (
+                  <ol className="agent-steps">
+                    {m.steps.map((s) => (
+                      <li key={s.id}>
+                        {s.why && <span>{s.why}</span>}
+                        <code>{s.tool}{s.about ? ` · ${s.about}` : ''}</code>
+                      </li>
+                    ))}
+                  </ol>
+                )}
                 {m.pending && m.activity && <span className="agent-activity">{m.activity}</span>}
                 {m.role === 'user' ? <p>{m.text}</p> : m.pending && !m.text ? <span className="agent-dots" role="status" aria-label="Thinking"><i /><i /><i /></span> : <Said text={m.text} live={m.pending} />}
                 {m.stopped && <small className="muted">Stopped.</small>}
