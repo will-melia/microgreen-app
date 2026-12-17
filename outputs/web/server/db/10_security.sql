@@ -36,7 +36,9 @@ declare
     'products','product_crops','product_packaging','product_prices',
     'breaks','saved_requests','pack_ticks','run_stops','seed_weighings','part_cuts',
     -- the assistant's memory (23_agent_memory.sql, which sorts after this file and applies the same policy itself on a new database)
-    'agent_folders','agent_files','agent_file_versions','agent_reminders','agent_memory_changes'];
+    'agent_folders','agent_files','agent_file_versions','agent_reminders','agent_memory_changes',
+    -- uploaded spreadsheets (32_import.sql)
+    'imports'];
   -- of those, the columns that point at crops: a row may only use a crop the user can see (shared catalogue or their own)
   crop_cols jsonb := '{
     "growing_crops":["crop_id"], "planting_guide":["crop_id"], "plantings":["crop_id"], "user_crop_stats":["crop_id"], "recipe_lines":["crop_id"],

@@ -91,7 +91,10 @@ begin
   if not on_trial(new.user_id) then return new; end if;
   perform pg_advisory_xact_lock(hashtextextended(new.user_id::text, 729));
   joined := signed_up_on(new.user_id);
-  free := new.sown_on < joined and exists (select 1 from users where id = new.user_id and now() < created_at + trial_opening_window());
+  -- also free: history loaded from an uploaded spreadsheet, up to the day they signed up
+  -- (server/import sets app.importing for that one transaction)
+  free := (coalesce(current_setting('app.importing', true), '') = 'on' and new.sown_on <= joined)
+    or (new.sown_on < joined and exists (select 1 from users where id = new.user_id and now() < created_at + trial_opening_window()));
 
   if tg_op = 'INSERT' then
     if free then
@@ -136,8 +139,10 @@ begin
   if new.invoice_ref is null and not (new.status = 'delivered' and not new.shop_stock) then return new; end if;
   if exists (select 1 from trial_orders where user_id = new.user_id and order_id = new.id) then return new; end if;
   perform pg_advisory_xact_lock(hashtextextended(new.user_id::text, 730));
-  past := new.delivery_date < signed_up_on(new.user_id)
-    and (select count(*) from trial_orders where user_id = new.user_id and history) < trial_free_history();
+  past := (coalesce(current_setting('app.importing', true), '') = 'on'         -- all the history in an uploaded spreadsheet is free
+      and new.delivery_date <= signed_up_on(new.user_id))
+    or (new.delivery_date < signed_up_on(new.user_id)
+      and (select count(*) from trial_orders where user_id = new.user_id and history) < trial_free_history());
   if not past and (select count(*) from trial_orders where user_id = new.user_id and not history) >= trial_max_orders() then
     raise exception 'The free trial covers % delivered or invoiced orders and you have used them all. Upgrade to carry on.',
       trial_max_orders() using errcode = 'MG403';

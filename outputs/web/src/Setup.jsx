@@ -22,8 +22,10 @@ export default function Setup({ user, signOut, reloadUser }) {
   return (
     <>
       <Head title={fresh ? 'Welcome' : 'Setup'} sub={fresh ? 'Your farm’s details and logo go on invoices. Fill these in and you are ready.' : null}><span className="muted">{user?.email}</span><Btn icon="signout" onClick={signOut}>Sign out</Btn></Head>
+      {fresh && <Spreadsheets fresh />}
       <div className="setup">
         <Farm farm={me.farm} />
+        {!fresh && <Spreadsheets />}
         <Panel title="Your plan" icon="paid"><p className="muted">Your free trial or subscription, what you have used, and a download of your data.</p><p><Link className="textlink" to="/setup/billing">Plan and payments</Link></p></Panel>
         {!fresh && <Days s={s} />}
         {!fresh && <ForecastSettings s={s} />}
@@ -35,6 +37,16 @@ export default function Setup({ user, signOut, reloadUser }) {
         <Account />
       </div>
     </>
+  )
+}
+
+/** The way in for records kept elsewhere. A new account sees it first, across the top. */
+function Spreadsheets({ fresh }) {
+  return (
+    <Panel title={fresh ? 'Already keep records in spreadsheets?' : 'Your spreadsheets'} icon="upload" className={fresh ? 'setup-first' : ''}>
+      <p className="muted">Upload your Excel or CSV files and the assistant brings them in: customers, sales, sowings and costs.{fresh && ' You see what it found before anything is added.'}</p>
+      <p><Link className={fresh ? 'btn primary' : 'btn'} to="/setup/import"><Icon name="upload" />Upload your spreadsheets</Link></p>
+    </Panel>
   )
 }
 

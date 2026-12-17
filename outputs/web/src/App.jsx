@@ -13,6 +13,7 @@ import Customers, { Prospects } from './Customers.jsx'
 import ErrorBoundary from './ErrorBoundary.jsx'
 import Gate from './Gate.jsx'
 import History from './History.jsx'
+import Import from './Import.jsx'
 import Home from './Home.jsx'
 import Memory from './Memory.jsx'
 import Money, { Owed } from './Money.jsx'
@@ -93,6 +94,7 @@ function Shell({ user, signOut, reloadUser }) {
               <Route path="/money" element={<Money />} />
               <Route path="/money/owed" element={<Owed />} />
               <Route path="/money/costs" element={<Costs />} />
+              <Route path="/setup/import" element={<Import />} />
               <Route path="/setup" element={<Setup user={user} signOut={signOut} reloadUser={reloadUser} />} />
               <Route path="/memory" element={<Memory />} />
               <Route path="/setup/billing" element={<Billing signOut={signOut} />} />

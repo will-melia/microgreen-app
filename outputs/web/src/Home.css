@@ -17,6 +17,9 @@
 .home-asks button .i { width: 18px; height: 18px; color: var(--sage); }
 .home-asks button:hover { border-color: var(--sage); background: var(--acid-2); color: var(--ink); }
 
+.home-import { display: grid; justify-items: center; gap: 10px; margin-top: 12px; }
+.home-import.new { width: min(720px, 100%); margin-top: 18px; padding: 18px; background: #fff; border: 1.5px solid var(--sage); border-radius: 18px; }
+
 .home-week > header { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 10px; }
 .home-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
 .home-days a { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 2px 7px; align-content: start; min-height: 78px; background: #fff; border: 1.5px solid var(--line); border-radius: 14px; padding: 9px 12px; min-width: 0; text-decoration: none; color: inherit; box-shadow: var(--lift); }

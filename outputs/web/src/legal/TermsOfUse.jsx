@@ -29,7 +29,7 @@ export default function TermsOfUse() {
           <li>{TRIAL.orders} live orders delivered or invoiced</li>
           <li>{pounds(TRIAL.aiPencePerWeek)} of AI use each week</li>
         </ul>
-        <p>Up to {HISTORY_ORDERS_FREE} orders dated before you signed up do not count, so you can bring your old records in. When you reach a limit, you need to subscribe to go past it. Reaching a limit does not delete your records.</p>
+        <p>Orders and sowings you upload from a spreadsheet, dated up to the day you signed up, do not count, nor do up to {HISTORY_ORDERS_FREE} older orders you type in, so you can bring your old records in. When you reach a limit, you need to subscribe to go past it. Reaching a limit does not delete your records.</p>
         <p>Trays count when you log them. You can correct or undo a mistake within 24 hours; after that, deleting or changing a sowing does not give trays back. Trays already growing when you join do not count if you enter them in your first week, dated before the day you signed up.</p>
       </Section>
 

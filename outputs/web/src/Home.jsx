@@ -49,6 +49,7 @@ export default function Home() {
   const coming = orders.filter((o) => o.status === 'draft' && !o.shop_stock && o.delivery_date >= today)
   const noPrice = [...new Map(coming.filter((o) => o.lines.some((l) => !(l.unit_price > 0) && !l.one_off)).map((o) => [o.customer_id, o])).values()]
   const estimates = coming.filter((o) => o.is_estimate)
+  const noRecords = orderFeed.data && orders.length === 0 && shelf.rows.length === 0       // a new farm: say clearly where old records go
   const short = plan.uncovered ?? NONE
   const ready = shelf.rows.filter((g) => g.ready && g.ready <= end).sort((a, b) => a.ready.localeCompare(b.ready) || a.crop_name.localeCompare(b.crop_name))
   const toSow = plan.rows.filter((r) => r.day <= end)
@@ -80,6 +81,10 @@ export default function Home() {
           </div>
         </form>
         <div className="home-asks">{hints.map(h => <button key={h.topic} type="button" title={h.question} onClick={() => ask(h.question)}><Icon name={h.icon} />{h.text}</button>)}</div>
+        <div className={`home-import${noRecords ? ' new' : ''}`}>
+          {noRecords && <p><b>Already keep records in spreadsheets?</b> Upload them and the assistant brings in your customers, sales, sowings and costs.</p>}
+          <Link className={noRecords ? 'btn primary' : 'btn'} to="/setup/import"><Icon name="upload" />Upload your spreadsheets</Link>
+        </div>
       </section>
 
       <section className="home-week" aria-label="This week">

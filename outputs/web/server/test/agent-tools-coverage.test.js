@@ -16,6 +16,7 @@ const exclusions = {
   '/api/export': 'A file for the owner’s own computer',
   '/api/agent': 'Chat and memory UI transport',
   '/api/onboarding/logo': 'A picture picked from the owner’s own computer',
+  '/api/import': 'Spreadsheets picked from the owner’s own computer, checked on their own page before anything is added',
 }
 const mounts = ['/api', '/api/onboarding', '/api/auth', '/api/auth/oauth', '/api/admin', '/api/billing', '/api/test-clock', '/api/stripe', '/api/legal', '/api/export']
 const normalize = (route) => route.replace(/:[\w]+/g, ':param').replace(/\/$/, '')

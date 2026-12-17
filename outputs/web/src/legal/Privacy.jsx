@@ -49,6 +49,7 @@ export default function Privacy() {
         <p>Some features send farm records to an AI model to work. This can include personal information.</p>
         <ul>
           <li><b>The assistant:</b> your question, recent messages in the chat, the page you are on, a summary of your farm (such as your name, customer names, coming orders and money owed), its saved notes, and other records it looks up to answer. That can include customers’ contact details, addresses and notes, and staff names.</li>
+          <li><b>Spreadsheets you upload:</b> what is in their cells, so it can work out what each column means. That can include customers’ names and contact details, amounts, and anything else in those files. The uploaded copy is deleted once the records are added, or when you upload again.</li>
           <li><b>Suggested questions:</b> when you open the assistant, it may send a short list of the day’s jobs, reminders and preferences to put them in order.</li>
           <li><b>Tidying its notes:</b> after a chat, about once a week, it may send the saved notes to be reorganised.</li>
           <li><b>Order predictions:</b> off until you turn them on. When on, they run again when your records change, using order history, notes and sales figures.</li>

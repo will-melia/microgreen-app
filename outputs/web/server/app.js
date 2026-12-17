@@ -36,6 +36,7 @@ import { router as legalRouter } from './legal.js'
 import { router as exportRouter } from './export.js'
 import { router as agentRouter } from './agent/chat.js'
 import { router as memoryRouter } from './agent/memory/routes.js'
+import { router as importRouter, uploadBody } from './import/routes.js'
 
 const DIST = fileURLToPath(new URL('../dist/', import.meta.url))
 /** The built pages, from the same address as the API. File names in assets/ change with their contents, so they keep for a year. */
@@ -82,6 +83,7 @@ export function createApp({ testClock } = {}) {
   app.use('/api/stripe', stripeRouter)   // first: it reads the raw body
   app.use('/api/agent/memory', express.json({ limit: '100kb' }))   // a memory page can hold 20,000 letters; this parser runs first, so the 20kb one below skips these
   app.use('/api/onboarding/logo', express.json({ limit: '400kb' }))   // a picture, for the same reason
+  app.post('/api/import', uploadBody)                                             // whole spreadsheets; skips the 20kb one below
   app.use(express.json({ limit: '20kb' }))
   app.use(cookieParser())
 
@@ -110,7 +112,7 @@ export function createApp({ testClock } = {}) {
   app.use('/api/export', exportRouter)
   // Everything below needs a signed-in user and runs its queries as that user (req.db, row-level security).
   // (reports before sales: /rota/week must win over /rota/:id)
-  for (const r of [settingsRouter, daysRouter, cropsRouter, growRouter, costsRouter, reportsRouter, forecastRouter, salesRouter, productsRouter, ordersRouter, moveOrderRouter, packingRouter, experimentsRouter, savesRouter, breaksRouter, shopsRouter, agentRouter, memoryRouter]) {
+  for (const r of [settingsRouter, daysRouter, cropsRouter, growRouter, costsRouter, reportsRouter, forecastRouter, salesRouter, productsRouter, ordersRouter, moveOrderRouter, packingRouter, experimentsRouter, savesRouter, breaksRouter, shopsRouter, agentRouter, memoryRouter, importRouter]) {
     app.use('/api', r)
   }
   app.use('/api', (_req, res) => res.status(404).json({ ok: false, error: 'Not found.' }))

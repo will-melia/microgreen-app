@@ -15,7 +15,7 @@ const load = (key) => { try { const d = JSON.parse(sessionStorage.getItem(key));
 const newId = () => (crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`)
 
 /** Answers are plain text with **bold**, bullet or numbered lines and blank lines between paragraphs. Nothing is ever inserted as HTML. */
-function Said({ text, live }) {
+export function Said({ text, live }) {
   const clean = live ? text.replace(/\*{1,2}$/, '') : text                  // a half-typed ** at the end of a growing answer is not shown
   const bold = (line) => line.split(/(\*\*[^*]+\*\*)/g).map((p, i) => (p.startsWith('**') && p.endsWith('**') && p.length > 4 ? <b key={i}>{p.slice(2, -2)}</b> : p))
   return clean.trim().split(/\n{2,}/).map((block, i) => {
@@ -137,6 +137,7 @@ export default function Agent() {
                 <span className="agent-mark"><Icon name="spark" /></span>
                 <h2>What shall we do?</h2>
                 <p className="muted">Tell me what happened, or ask a question. I can log harvests, record payments, change orders and book time away.</p>
+                <p><Link className="textlink" to="/setup/import" onClick={() => setOpen(false)}>Bring in your spreadsheets</Link></p>
                 <div className="agent-hints">{hints.map((h) => <button key={h.topic} type="button" title={h.question} onClick={() => send(h.question)}>{h.text}</button>)}</div>
               </div>
             )}

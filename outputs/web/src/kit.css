@@ -301,6 +301,7 @@ dialog::backdrop { background: rgb(35 42 37 / 42%); }
 
 /* ---- setup, sign-in, paper ---- */
 .setup { columns: 2 440px; column-gap: 14px; } .setup > .panel { break-inside: avoid; margin-bottom: 14px; }
+.setup-first { margin-bottom: 14px; } .setup-first p + p { margin-top: 10px; }
 .logo-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; } .logo-pick small { display: block; margin-top: 6px; }
 .logo-box { width: 132px; height: 88px; flex: none; display: grid; place-items: center; padding: 8px; background: #fff; border: 1px dashed var(--line-2); border-radius: 10px; font-size: 12.5px; } .logo-box img { max-width: 100%; max-height: 70px; object-fit: contain; }
 .paper-logo { display: block; max-width: 240px; max-height: 88px; margin-bottom: 12px; print-color-adjust: exact; }
