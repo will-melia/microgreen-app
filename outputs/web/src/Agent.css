@@ -29,8 +29,6 @@
 .agent-msg p + ol, .agent-msg ol + p, .agent-msg ul + ul { margin-top: 10px; }
 .agent-msg ul { list-style: disc; padding-left: 22px; display: grid; gap: 4px; }
 .agent-msg ol.agent-steps { list-style: decimal; padding-left: 20px; display: grid; gap: 6px; font-size: 13px; line-height: 1.45; color: var(--soft); }
-.agent-steps li span { display: block; }
-.agent-steps code { font-family: 'DM Mono', monospace; font-size: 12px; color: var(--forest); }
 .agent-again { justify-self: start; display: inline-flex; align-items: center; gap: 6px; font-weight: 750; text-decoration: underline; text-underline-offset: 3px; } .agent-again .i { width: 17px; height: 17px; }
 .agent-dots { display: inline-flex; gap: 5px; padding: 8px 0; } .agent-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--sage); animation: agent-dot 1s infinite ease-in-out; } .agent-dots i:nth-child(2) { animation-delay: .15s; } .agent-dots i:nth-child(3) { animation-delay: .3s; }
 @keyframes agent-dot { 0%, 70%, 100% { opacity: .3; transform: translateY(0); } 35% { opacity: 1; transform: translateY(-3px); } }

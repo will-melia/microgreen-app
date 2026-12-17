@@ -6,11 +6,13 @@ import { cropFacts } from '../needs.js'
 import { loadSettings } from '../settings.js'
 import { mondayOf, weeklyOutlook } from './outlook.js'
 import { customerSales, blockedDay, cancelledItem, covered, cropThrough, currentInputs, eligibleItem, evidencePack, onMovedDay, predictionKey, replacedByReal, sameDelivery } from './evidence.js'
-import { forecastRunning, markQueued, startForecast } from './progress.js'
+import { forecastHeld, forecastRunning, markQueued, startForecast } from './progress.js'
 import { demandInstructions, modelName, predict } from './model.js'
 import { aiLeft } from '../ai.js'
 
 const RETRY_MS = 10 * 60_000
+// farms with a model call running -> stops that call if the records it was given have since changed
+const outdatedChecks = new Map()
 
 /** How far ahead each product is predicted: as far as its slowest crop. Only crops that go into something sold count, a mix as its parts. */
 async function productReach(db, uid, settings, today) {
@@ -83,7 +85,7 @@ async function runForecast(db, uid, job, { manual = false, instructions, today =
       return { state: 'updating' }
     }
     const model = modelName()
-    async function snapshot() {
+    async function snapshot(c) {
       const settings = await loadSettings(c, uid)
       if (!settings.forecast_enabled) return null
       const { forecast_horizon: days } = await forecastSettings(c, uid, settings, today)
@@ -93,7 +95,7 @@ async function runForecast(db, uid, job, { manual = false, instructions, today =
       if (demand) pack.instructions_from_farm = demand
       return { pack, hash: createHash('sha256').update(JSON.stringify({ model, pack })).digest('hex') }
     }
-    const start = await snapshot()
+    const start = await snapshot(c)
     if (!start) return { state: 'off' }
     const { pack, hash } = start
     const { run } = await latestRuns(c, uid, today)
@@ -109,11 +111,16 @@ async function runForecast(db, uid, job, { manual = false, instructions, today =
     else if (hasEvidence) {
       // out of AI allowance: keep the last forecast rather than record a failed one
       if (!(await aiLeft(uid))) return { state: 'unavailable' }
-      try { lines = await predictor(pack, { model, onProgress, userId: uid }) } catch { failed = true }
+      const stop = new AbortController()
+      // read on its own connection: it is asked from outside this run
+      outdatedChecks.set(uid, async () => { if ((await db.tx(snapshot))?.hash !== hash) stop.abort() })
+      try { lines = await predictor(pack, { model, onProgress, userId: uid, signal: stop.signal }) }
+      catch { failed = !stop.signal.aborted }
+      finally { outdatedChecks.delete(uid) }
       job.update({ phase: 'checking' })
       // A holiday or undo can happen while the model is working. Do not publish
       // a superseded answer even briefly. Recheck with the latest committed inputs.
-      if ((await snapshot())?.hash !== hash) {
+      if (stop.signal.aborted || (await snapshot(c))?.hash !== hash) {
         if (process.env.NODE_ENV !== 'test') queueForecast(db, uid)
         return { state: 'updating' }
       }
@@ -193,9 +200,20 @@ export async function editPrediction(db, uid, data, today = todayIso()) {
 const pending = new Map()
 export function queueForecast(db, uid) {
   clearTimeout(pending.get(uid))
+  let checked = false
   const timer = setTimeout(async () => {
     // Keep the original queued revision while another pass owns the lock.
-    if (forecastRunning(uid)) { timer.refresh(); return }
+    if (forecastRunning(uid)) {
+      timer.refresh()
+      // That pass is no use if the records have changed under it: stop it now rather than wait for it.
+      const check = outdatedChecks.get(uid)
+      if (check && !checked) {
+        checked = true
+        await check().catch((error) => console.error('planting forecast check:', error.message))
+      }
+      return
+    }
+    if (forecastHeld(uid)) { timer.refresh(); return }
     pending.delete(uid)
     const run = refreshForecast(db, uid)
     markQueued(uid, false)

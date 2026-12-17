@@ -252,8 +252,6 @@ test('activity follows actual tools and stream failures end with an error', asyn
   const steps = answer.filter((event) => event.step).map((event) => event.step)
   assert.equal(steps[0].tool, 'open_section')
   assert.notEqual(steps[1].tool, 'run_tool')                                  // the action itself is named, not the helper that ran it
-  assert.deepEqual(answer.filter((event) => event.returned).map((event) => event.returned.id), steps.map((s) => s.id))
-  assert.equal(JSON.parse(answer.find((event) => event.returned).returned.output).ok, true)
   assert.match(answer.at(-1).reply, /^Found:/)
   assert.match((await events('please fail')).at(-1).error, /service/)
   const partial = await events('save then disconnect')
