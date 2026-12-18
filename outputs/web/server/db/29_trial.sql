@@ -5,8 +5,8 @@
 -- The numbers repeat shared/app.js; server/test/trial.test.js fails if they drift apart.
 -- These are account records: the app role (microgreen_app) has no access to them.
 
-create or replace function trial_max_trays() returns integer language sql immutable as $$ select 150 $$;
-create or replace function trial_max_orders() returns integer language sql immutable as $$ select 50 $$;
+create or replace function trial_max_trays() returns integer language sql immutable as $$ select 300 $$;
+create or replace function trial_max_orders() returns integer language sql immutable as $$ select 100 $$;
 create or replace function trial_free_history() returns integer language sql immutable as $$ select 50 $$;
 
 -- Orders that have used the trial: once each, at first delivery or invoice. Kept if the order is later deleted.

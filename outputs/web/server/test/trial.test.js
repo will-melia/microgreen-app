@@ -76,18 +76,18 @@ const daysAgo = async (n) => (await one('select (current_date - $1::int)::text a
 
 test('deleting or cutting old sowings does not hand trays back; a fresh mistake does', async () => {
   const u = await mkUser('kept', { plan: 'trial' }), d = await today()
-  const first = await sow(u, 100, d)
+  const first = await sow(u, 200, d)
   await age(u)
   assert.equal((await call(u, 'PATCH', `/api/plantings/${first.id}`, { trays: 10 })).status, 200)
-  assert.equal((await used(u)).trays.used, 100)
+  assert.equal((await used(u)).trays.used, 200)
   assert.equal((await call(u, 'DELETE', `/api/plantings/${first.id}`)).status, 200)
-  assert.equal((await used(u)).trays.used, 100)
-  assert.equal((await sow(u, 51, d)).code, 'trial_limit')
+  assert.equal((await used(u)).trays.used, 200)
+  assert.equal((await sow(u, 101, d)).code, 'trial_limit')
 
-  const slip = await sow(u, 50, d)                                   // logged just now, so it can be undone
-  assert.equal((await used(u)).trays.used, 150)
+  const slip = await sow(u, 100, d)                                  // logged just now, so it can be undone
+  assert.equal((await used(u)).trays.used, 300)
   assert.equal((await call(u, 'DELETE', `/api/plantings/${slip.id}`)).status, 200)
-  assert.equal((await used(u)).trays.used, 100)
+  assert.equal((await used(u)).trays.used, 200)
 })
 
 test('adding to an old sowing and taking it off again only gives back the new trays', async () => {
@@ -102,9 +102,9 @@ test('adding to an old sowing and taking it off again only gives back the new tr
 test('dating a sowing before sign-up only counts as already growing in the first week', async () => {
   const late = await mkUser('late', { plan: 'trial' })
   await joinedDaysAgo(late, 10)
-  assert.equal((await sow(late, 20, await daysAgo(15))).status, 201)
-  assert.equal((await used(late)).trays.used, 20)
-  assert.equal((await sow(late, 131, await daysAgo(15))).code, 'trial_limit')
+  assert.equal((await sow(late, 40, await daysAgo(15))).status, 201)
+  assert.equal((await used(late)).trays.used, 40)
+  assert.equal((await sow(late, 261, await daysAgo(15))).code, 'trial_limit')
 
   const early = await mkUser('redated', { plan: 'trial' })
   const growing = await sow(early, 400, await daysAgo(3))

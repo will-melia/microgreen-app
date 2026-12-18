@@ -33,7 +33,7 @@ test('trial: a new account has the app and sees what it has used', async () => {
   const b = await call(u, 'GET', '/api/billing?refresh=1')
   assert.equal(b.status, 200)
   assert.equal(b.plan, 'trial'); assert.equal(b.via, 'trial'); assert.equal(b.access, true); assert.equal(b.paid_until, null); assert.equal(b.provider, null)
-  assert.equal(b.usage.trays.used, 0); assert.equal(b.usage.trays.limit, 150); assert.equal(b.usage.orders.limit, 50); assert.equal(b.usage.ai.period, 'week')
+  assert.equal(b.usage.trays.used, 0); assert.equal(b.usage.trays.limit, 300); assert.equal(b.usage.orders.limit, 100); assert.equal(b.usage.ai.period, 'week')
 })
 
 test('a failed renewal keeps access for seven days after the paid period', async () => {
