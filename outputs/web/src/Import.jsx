@@ -92,9 +92,10 @@ export default function Import() {
       <div className="import stack">
         {(!upload || upload.status === 'new') && !working && (
           <Panel title="Your files" icon="money">
-            <Field label="Excel (.xlsx) or CSV files" hint="From Google Sheets: File, Download, Microsoft Excel. Choose several at once if your records are in several places.">
+            <Field label="Excel (.xlsx) or CSV files" hint="Choose several at once if your records are in several places.">
               <input type="file" multiple accept=".xlsx,.csv" onChange={(e) => setFiles([...e.target.files])} />
             </Field>
+            <HowToGetFiles />
             <p className="muted">What is in the files is sent to the AI service that runs the assistant, so it can work out what each column means. It is not used for training.</p>
             <Btn kind="primary" icon="spark" className="full" disabled={!files.length} busy={busy} onClick={start}>Read my files</Btn>
             {upload && <Btn className="full" busy={busy} onClick={() => run(() => readNow(upload.id))}>Try reading {upload.files.join(' and ')} again</Btn>}
@@ -126,6 +127,26 @@ export default function Import() {
         )}
       </div>
     </>
+  )
+}
+
+/** Where each kind of spreadsheet keeps its download. Excel (.xlsx) is best: it brings every tab. A CSV holds one tab, so repeat for each. */
+const WAYS = [
+  ['Google Sheets', ['On a computer, open the sheet.', 'Choose File, then Download, then Microsoft Excel (.xlsx). That saves every tab in one file.', 'Or choose Comma-separated values (.csv). That saves only the tab you are looking at, so repeat for each tab.']],
+  ['Microsoft Excel', ['If the file ends in .xlsx, upload it as it is.', 'If it ends in .xls or .xlsm, choose File, then Save As, and pick Excel Workbook (.xlsx).', 'Excel on the web (OneDrive): choose File, then Save As, then Download a Copy.']],
+  ['Apple Numbers', ['Choose File, then Export To, then Excel.', 'Click Next, then name the file and save it.']],
+  ['LibreOffice or OpenOffice', ['Choose File, then Save As.', 'Set the file type to Excel 2007-365 (.xlsx) and save.']],
+  ['Somewhere else', ['Look for Export, Download or Save As, and pick Excel (.xlsx) or CSV.', 'Photos, PDFs and Word files cannot be read.']],
+]
+function HowToGetFiles() {
+  return (
+    <details className="more">
+      <summary>How do I get my spreadsheet as a file?</summary>
+      <div className="import-ways">
+        {WAYS.map(([name, steps]) => <div key={name}><b>{name}</b><ol>{steps.map((t) => <li key={t}>{t}</li>)}</ol></div>)}
+        <p className="muted">Using a phone? It is easier on a computer. Save the file there, then upload it from that computer.</p>
+      </div>
+    </details>
   )
 }
 

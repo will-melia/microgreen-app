@@ -11,3 +11,5 @@
 .import-table { overflow-x: auto; }
 .import-table table { width: 100%; border-collapse: collapse; }
 .import-table th, .import-table td { text-align: left; padding: 6px 12px 6px 0; vertical-align: top; border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
+.import-ways { gap: 14px; }
+.import-ways ol { margin: 4px 0 0; padding-left: 20px; display: grid; gap: 2px; }
