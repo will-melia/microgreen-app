@@ -75,6 +75,20 @@ function usualWindow(sownOn, expected, cut) {
   return { opens_on, final_on }
 }
 
+/**
+ * The day to sow for the cuts that start on `first`, for a crop that takes `days` to grow: its own sowing day (`sowDays`, else any of the farm's
+ * `planting` days), the latest one that has it fully grown by then. A weekday that just misses would put the sowing back a whole week, and those
+ * trays belong to the cuts of the week before. So when they would be finished by `first`: that weekday a little later, cut EARLY_DAYS early like
+ * any other tray; else another planting day that is in time. If nothing fits, the usual day stands.
+ */
+export function sowDayFor(first, days, { cut, sowDays, planting }) {
+  const grown = addDays(first, -days), usual = latestOnOrBefore(grown, sowDays)
+  if (!cut.length || cut.length === 7) return usual
+  const early = addDays(grown, EARLY_DAYS)
+  return [usual, latestOnOrBefore(early, sowDays), latestOnOrBefore(grown, planting), latestOnOrBefore(early, planting)]
+    .find((d) => { const w = usualWindow(d, addDays(d, days), cut); return w.opens_on <= first && w.final_on >= first }) ?? usual
+}
+
 const group = (rows, key) => { const m = new Map(); for (const r of rows) { const k = key(r); if (!m.has(k)) m.set(k, []); m.get(k).push(r) } return m }
 const total = (rows, f) => rows.reduce((a, r) => a + f(r), 0)
 

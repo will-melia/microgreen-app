@@ -8,7 +8,7 @@ import { date, int } from './input.js'
 import { loadSettings } from './settings.js'
 import { upToDate } from './automatic.js'
 import { loadMoves } from './days.js'
-import { addDays, cutDayOf, cutFor, cutsAhead, cuttingDays, harvestPlan, isCutDay, isoDow, latestOnOrBefore, onTheShelf, todayIso } from './harvestplan.js'
+import { addDays, cutDayOf, cutFor, cutsAhead, cuttingDays, cutWindow, harvestPlan, isCutDay, isoDow, onTheShelf, sowDayFor, todayIso } from './harvestplan.js'
 import { cropFacts, cropNeeds, traysFor } from './needs.js'
 import { uncovered } from './shortfall.js'
 
@@ -438,7 +438,7 @@ export async function forecast(db, userId, from, to, { forBreak = null, includeU
   const missing = { ...gaps, yield: [], days_to_harvest: [], rota_anchor: false }
   const note = (list, crop_id) => { if (!list.some((x) => x.crop_id === crop_id)) list.push({ crop_id, crop_name: crops.get(crop_id)?.name ?? `crop ${crop_id}` }) }
 
-  // cut on the cutting day that serves the delivery; sow on the latest planting day on/before that day - days to harvest
+  // cut on the cutting day that serves the delivery; sow on the latest sowing day that has the trays ready for it (sowDayFor in harvestplan.js)
   const cut = cuttingDays(settings), ahead = cutsAhead(settings)
   const [sowMoves, cutMoves, { rows: changed }] = await Promise.all([
     loadMoves(db, userId, 'sow'), loadMoves(db, userId, 'harvest'),
@@ -475,7 +475,8 @@ export async function forecast(db, userId, from, to, { forBreak = null, includeU
     if (prediction && !prediction.manual && d > cropThrough(settings, crops.get(cid), now)) continue
     const harvestBy = cutFor(d, cut, ahead, cutMoves)
     // the sowing day comes from your usual harvest days: moving a harvest for once does not move the sowing
-    const sowFor = (delivery) => latestOnOrBefore(addDays(batchDay(cid, delivery, prediction), -Math.round(days)), crops.get(cid)?.sow_day ? [crops.get(cid).sow_day] : settings.planting_days)
+    const sowDay = crops.get(cid)?.sow_day, planting = settings.planting_days ?? []
+    const sowFor = (delivery) => sowDayFor(batchDay(cid, delivery, prediction), Math.round(days), { cut, sowDays: sowDay ? [sowDay] : planting, planting })
     let usual = sowFor(d)
     // an order moved a few days is still the same sowing, if that has been done (or it is too late for another)
     if (was && Math.abs(daysBetween(was, d)) <= 3 && (sowFor(was) <= now || usual <= now)) usual = sowFor(was)
@@ -501,7 +502,14 @@ export async function forecast(db, userId, from, to, { forBreak = null, includeU
     groups.delete(k)
   }
   // Trays already sown count towards the sowing they were meant for: first the same day, then what is left over (or sown on another day)
-  // towards the nearest sowing of that crop up to 3 days away that is still short. A day early or late is still the same job done.
+  // towards the nearest sowing of that crop that is still short and whose deliveries are cut while those trays are ready (harvestplan.js), so
+  // one week's trays are never counted for the next. With no harvest week to go by: a sowing up to 3 days away, a day early or late is the same job.
+  const weekly = cut.length > 0 && cut.length < 7
+  const serves = (on, g) => {
+    if (!weekly) return Math.abs(daysBetween(on, g.sow_by)) <= 3
+    const w = cutWindow(on, addDays(on, g.days_to_harvest), cut, cutMoves)
+    return g.deliveries.some((d) => d.harvest_by >= w.opens_on && d.harvest_by <= w.final_on)
+  }
   const cover = new Map()
   const short = new Map()
   for (const [k, { item: g }] of groups) {
@@ -523,7 +531,7 @@ export async function forecast(db, userId, from, to, { forBreak = null, includeU
   for (const [k, spare] of [...alreadySown].sort((a, b) => a[0].localeCompare(b[0]))) {
     const [cid, on] = k.split('|')
     let left = Math.max(0, spare)
-    const near = [...groups.entries()].filter(([gk, { item: g, firstCutOn }]) => gk !== k && g.crop_id === Number(cid) && Math.abs(daysBetween(on, g.sow_by)) <= 3
+    const near = [...groups.entries()].filter(([gk, { item: g, firstCutOn }]) => gk !== k && g.crop_id === Number(cid) && serves(on, g)
       && !unattended.some((b) => stopsGrowing(b, on, firstCutOn)))
       .sort((a, b) => Math.abs(daysBetween(on, a[1].item.sow_by)) - Math.abs(daysBetween(on, b[1].item.sow_by)) || a[1].item.sow_by.localeCompare(b[1].item.sow_by))
     for (const [gk] of near) {
