@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { bin, harvest, outcome, sow, useShelf, useSowPlan, wayName } from './actions.jsx'
+import { bin, harvest, outcome, sow, sowAnyway, useShelf, useSowPlan, wayName } from './actions.jsx'
 import { forOrders } from './planned.js'
 import Icon from './art/icons.jsx'
 import { CropArt, TrayArt, shortName, useCropMap } from './art/art.jsx'
@@ -208,7 +208,7 @@ const SOW_AHEAD = 10                 // days of sowing shown, today included; th
 export function ToSow() {
   const tagFor = useTags()
   const add = useAdd()
-  const { res, rows, tooLate, missing, uncovered } = useSowPlan()
+  const { res, rows, tooLate, missing, uncovered, swaps } = useSowPlan()
   const [move, setMove] = useState(null)                                     // the sowing day being moved
   const [whyKey, setWhyKey] = useState(null)
   const prediction = useResource(keys.plantingForecast)
@@ -237,6 +237,11 @@ export function ToSow() {
       {short.length > 0 && <div className="short mb"><b><Icon name="bag" />Seed running out</b>{short.map((s) => <button key={s.crop_id} type="button" title={`${grams(s.left)} left, ${grams(s.need)} needed`} onClick={() => add('buy', { kind: 'seed', crop_id: s.crop_id })}><CropArt id={s.crop_id} size={26} />{shortName(s.crop_name)}<small>{midDay(s.out)}</small></button>)}</div>}
       {res.data && !weeks.length && <Empty art={<Icon name="sow" size={56} />} title={`Nothing to sow in the next ${SOW_AHEAD} days`}>When an order or standing order needs trays, the sowing day shows up here by itself.</Empty>}
       {move && <MoveDay kind="sow" day={move} onClose={() => setMove(null)} />}
+      {swaps.length > 0 && <Panel icon="check" title="Covered by spare trays" className="mb"><ul className="rows tight">{swaps.map((i) => (
+        <li key={`${i.crop_id}${i.sow_by}`}><CropArt id={i.crop_id} size={34} />
+          <span className="grow"><b>{plural(i.swap.trays, 'tray')} of {shortName(i.crop_name)} not needed</b>
+            <small>Put {i.swap.with.map((s) => `${grams(s.grams)} of spare ${shortName(s.crop_name)}`).join(' and ')}{i.swap.or.length > 0 && ` (or ${i.swap.or.map((s) => shortName(s.crop_name)).join(' or ')})`} in the mixes instead, for deliveries up to {fmtDay(i.deliveries.map((d) => d.date).sort().at(-1))}.</small></span>
+          {i.can_still_sow && <Btn className="small" onClick={() => sowAnyway(i)}>Sow anyway</Btn>}</li>))}</ul></Panel>}
       {uncovered?.length > 0 && <More open label={`Orders nothing sown can cover (${uncovered.length})`}><ul className="rows tight">{uncovered.map((u) => (
         <li key={`${u.crop_id}${u.cut_on}`}><CropArt id={u.crop_id} size={34} />
           <span className="grow"><b>{shortName(u.crop_name)}</b>: {plural(u.trays_short, 'tray')} short for {u.deliveries.map(fmtDay).join(', ')}

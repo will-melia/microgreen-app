@@ -218,7 +218,7 @@ const lookups = {
 
   async get_sow_plan({ from, to }, { get }) {
     const f = await get('/api/forecast', { from, to })
-    return slim({ from: f.from, to: f.to, complete: f.complete, rows: f.items.map((r) => ({ crop: r.crop_name, sow_by: r.sow_by, trays_to_sow: r.trays_to_sow, trays_needed: r.trays_needed, already_sown: r.already_sown, grams_needed: r.grams_needed, yield_g_per_tray: r.yield_g_per_tray, yield_is_estimate: r.yield_estimated || undefined, days_to_grow: r.days_to_harvest, for_deliveries: r.deliveries.map((d) => `${d.date}: ${d.grams} g`).join(', ') })), short: f.uncovered, cannot_grow: f.cannot_grow, missing: f.missing })
+    return slim({ from: f.from, to: f.to, complete: f.complete, rows: f.items.map((r) => ({ crop: r.crop_name, sow_by: r.sow_by, trays_to_sow: r.trays_to_sow, trays_needed: r.trays_needed, already_sown: r.already_sown, spare_trays_used_instead: r.swap && { saves_trays: r.swap.trays, instead_use: r.swap.with.map((s) => `${s.grams} g spare ${s.crop_name}`).join(', '), or_instead: r.swap.or.map((s) => s.crop_name).join(' or ') || undefined }, too_late_to_sow_trays: r.too_late_trays, grams_needed: r.grams_needed, yield_g_per_tray: r.yield_g_per_tray, yield_is_estimate: r.yield_estimated || undefined, days_to_grow: r.days_to_harvest, for_deliveries: r.deliveries.map((d) => `${d.date}: ${d.grams} g`).join(', ') })), short: f.uncovered, cannot_grow: f.cannot_grow, missing: f.missing })
   },
 
   async get_packing({ from, to }, { get }) {

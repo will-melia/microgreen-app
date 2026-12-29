@@ -35,9 +35,10 @@ export const traysFor = (grams, gPerTray) => Math.ceil(grams / gPerTray - 1e-9)
 /**
  * Orders delivered between two days, plus standing orders not turned into orders yet.
  * { needs: [{ crop_id, date, was, grams }] (was = the day a moved order was first for, else null), dates: [every day with a delivery], missing: { pack_weights, product_crops, mix_components } }
+ * With `swaps`, a need also says how many of its grams go in products or mixes with other crops: `mixed` in all, `shared` = Map other crop -> grams.
  * Crops of an order that are cut already (orders.cut_crops) need nothing more. With `order`, only what that one order takes, whatever its state.
  */
-export async function cropNeeds(db, userId, from, to, crops, { order = null, byCustomer = false, details = false, predictions = [] } = {}) {
+export async function cropNeeds(db, userId, from, to, crops, { order = null, byCustomer = false, details = false, swaps = false, predictions = [] } = {}) {
   const rows = async (sql, params = [userId]) => (await db.query(sql, params)).rows
   const ordered = await rows(
     `select o.delivery_date::text as d, o.moved_from::text as was, ${order == null ? 'o.cut_crops' : 'null'} as cut, l.crop_id, l.product_id, l.unit,
@@ -54,10 +55,10 @@ export async function cropNeeds(db, userId, from, to, crops, { order = null, byC
       group by 1, 2, 3, 4, 5`, [userId, from, to])
   return convertNeeds(db, userId, crops, [...ordered, ...standing, ...predictions.map((p) => ({
     d: p.delivery_date, product_id: p.product_id, qty: p.qty, customer_id: p.customer_id, prediction: p,
-  }))], { byCustomer })
+  }))], { byCustomer, swaps })
 }
 
-export async function convertNeeds(db, userId, crops, demand, { byCustomer = false } = {}) {
+export async function convertNeeds(db, userId, crops, demand, { byCustomer = false, swaps = false } = {}) {
   const rows = async (sql) => (await db.query(sql, [userId])).rows
   const packs = await rows('select crop_id, unit, grams::float8 as grams from pack_weights where user_id = $1')
   const mixes = await rows('select mix_crop_id, component_crop_id, share_pct::float8 as pct from mix_components where user_id = $1')
@@ -69,11 +70,18 @@ export async function convertNeeds(db, userId, crops, demand, { byCustomer = fal
 
   const missing = { pack_weights: new Map(), product_crops: new Map(), mix_components: new Map() }
   const need = new Map()
-  const addNeed = (crop_id, r, grams) => {
-    if (r.cut?.includes(crop_id)) return
+  let line = []                                       // the crops of the line being worked out
+  const addNeed = (crop_id, r, grams) => { if (!r.cut?.includes(crop_id)) line.push({ crop_id, r, grams }) }
+  const saveNeed = ({ crop_id, r, grams }) => {
     const date = r.d, was = r.was ?? null, customer_id = r.customer_id
     const k = `${crop_id}|${date}|${was}|${customer_id}|${r.prediction?.product_id ?? ''}|${r.order_id ?? ''}`
-    need.set(k, { crop_id, date, was, grams: (need.get(k)?.grams ?? 0) + grams, ...(byCustomer ? { customer_id } : {}), ...(r.prediction ? { prediction: r.prediction } : {}), ...(r.order_id ? { order_id: r.order_id } : {}) })
+    need.set(k, { crop_id, date, was, grams: (need.get(k)?.grams ?? 0) + grams, ...(byCustomer ? { customer_id } : {}), ...(r.prediction ? { prediction: r.prediction } : {}), ...(r.order_id ? { order_id: r.order_id } : {}),
+      ...(swaps ? { mixed: need.get(k)?.mixed ?? 0, shared: need.get(k)?.shared ?? new Map() } : {}) })
+    const others = swaps ? new Set(line.map((x) => x.crop_id).filter((id) => id !== crop_id)) : new Set()
+    if (!others.size) return
+    const n = need.get(k)
+    n.mixed += grams
+    for (const id of others) n.shared.set(id, (n.shared.get(id) ?? 0) + grams)
   }
   const addCropGrams = (cid, r, grams) => {          // a mix crop is split into its component crops
     if (!crops.get(cid)?.is_mix) return addNeed(cid, r, grams)
@@ -82,12 +90,17 @@ export async function convertNeeds(db, userId, crops, demand, { byCustomer = fal
     for (const p of parts) addNeed(p.component_crop_id, r, grams * p.pct / 100)
   }
   for (const r of demand) {
+    line = []
+    addLine(r)
+    line.forEach(saveNeed)
+  }
+  function addLine(r) {
     if (r.product_id != null) {                                // a product: its own recipe says how many grams of each crop
       const parts = prodCrops.filter((p) => p.product_id === r.product_id), p = prodOf.get(r.product_id)
       // a one-off can be left empty: it may not be greens at all
       if (!parts.length && !p?.one_off) missing.product_crops.set(r.product_id, { product_id: r.product_id, product_name: p?.name ?? `product ${r.product_id}` })
       for (const pc of parts) addCropGrams(pc.crop_id, r, pc.grams * r.qty)
-      continue
+      return
     }
     const g = packOf.get(`${r.crop_id}|${r.unit}`)
     if (g == null) missing.pack_weights.set(`${r.crop_id}|${r.unit}`, { crop_id: r.crop_id, crop_name: name(r.crop_id), unit: r.unit })

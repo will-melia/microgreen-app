@@ -109,6 +109,9 @@ export async function farmPicture(get, today) {
   // ---- needs attention
   const notes = []
   for (const u of forecast.uncovered ?? []) notes.push(`${u.crop_name} is ${plural(u.trays_short, 'tray')} short for the cut on ${dayWords(u.cut_on)}${u.next ? `; next batch ready ${dayWords(u.next.ready_on)}` : ''}.`)
+  for (const r of (forecast.items ?? []).filter((x) => x.swap)) {
+    notes.push(`${r.crop_name} is short for ${dayWords(r.deliveries.map((d) => d.date).sort().at(-1))}, but spare ${r.swap.with.map((s) => `${s.crop_name} (${s.grams} g)`).join(' and ')} in the same mixes makes it up: ${plural(r.swap.trays, 'tray')} fewer to sow.`)
+  }
   for (const c of forecast.cannot_grow ?? []) notes.push(`Cannot grow in time: ${c.crop_name ?? c.name ?? JSON.stringify(c)}.`)
   const miss = forecast.missing ?? {}
   for (const [k, words] of [['pack_weights', 'no pack weight'], ['product_crops', 'no contents'], ['mix_components', 'a mix with no parts'], ['yield', 'no yield per tray'], ['days_to_harvest', 'no days to grow']]) {

@@ -65,6 +65,8 @@ export const setSowTrays = async (row, n) => {
   await write('/api/sow-changes', { body: { changes } })
   await invalidate(...CHANGES.days)
 }
+/** Sow the trays anyway that spare trays of another crop would have made up (`i.swap`, server/swaps.js). */
+export const sowAnyway = (i) => tryTo(() => setSowTrays({ crop_id: i.crop_id, parts: [i] }, i.trays_to_sow + i.swap.trays))
 /** Go back to what the orders work out to. */
 export const resetSow = async (row) => {
   await write('/api/sow-changes', { body: { changes: row.parts.map((p) => ({ crop_id: row.crop_id, days: p.plan_days, trays: null })) } })
@@ -162,6 +164,7 @@ export function useSowPlan() {
   const res = useResource(keys.forecast())
   const guide = useResource(keys.guide).data?.guide ?? NONE
   const today = isoToday()
+  const swaps = (res.data?.items ?? NONE).filter((i) => i.swap).map((i) => ({ ...i, can_still_sow: daysBetween(i.sow_by, today) <= LATE && !i.too_late_trays }))   // short, but spare trays of another crop make it up
   const todo = [], tooLate = [], left = []                          // left = taken off, or cut down, by you
   for (const i of res.data?.items ?? NONE) {
     if (!(i.trays_to_sow > 0)) {
@@ -177,7 +180,7 @@ export function useSowPlan() {
     const planned = sum(g, (x) => Math.max(0, x.planned_trays - x.already_sown))
     return { crop_id: g[0].crop_id, crop_name: g[0].crop_name, day: g[0].day, trays, parts: g, plan_days: g.flatMap((x) => x.plan_days ?? []), changed: g.some((x) => x.changed), planned, medium: tip?.medium ?? '', seed_each: Number(tip?.seed_g_per_tray) || null, estimated: g[0].yield_estimated === true, late: g.some((x) => x.late), closed: g.some((x) => x.closed), deliveries: g.flatMap((x) => x.deliveries), seed_g: tip?.seed_g_per_tray ? trays * Number(tip.seed_g_per_tray) : null, soak: Number(tip?.soak_hours) || 0 }
   }).sort((a, b) => a.day.localeCompare(b.day) || a.crop_name.localeCompare(b.crop_name))
-  return { res, rows, tooLate, left, missing: res.data?.missing, uncovered: res.data?.uncovered }
+  return { res, rows, tooLate, left, swaps, missing: res.data?.missing, uncovered: res.data?.uncovered }
 }
 
 /**

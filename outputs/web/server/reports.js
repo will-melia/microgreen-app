@@ -11,6 +11,7 @@ import { loadMoves } from './days.js'
 import { addDays, cutDayOf, cutFor, cutsAhead, cuttingDays, cutWindow, harvestPlan, isCutDay, isoDow, onTheShelf, sowDayFor, todayIso } from './harvestplan.js'
 import { cropFacts, cropNeeds, traysFor } from './needs.js'
 import { uncovered } from './shortfall.js'
+import { spareTrays } from './swaps.js'
 
 // Read-only reports built from the other tables: profit, forecast, reminders, weekly rota, receivables. All per user (req.db).
 export const router = Router()
@@ -424,7 +425,7 @@ export async function forecast(db, userId, from, to, { forBreak = null, includeU
     : null
   const crops = await cropFacts(db, userId)
   const [{ needs, missing: gaps }, { rows: sown }, breaks] = await Promise.all([
-    cropNeeds(db, userId, from, to, crops, { byCustomer: forBreak != null || details, details, predictions: expected?.rows }),
+    cropNeeds(db, userId, from, to, crops, { byCustomer: forBreak != null || details, details, swaps: true, predictions: expected?.rows }),
     db.query(
       `select p.crop_id, p.sown_on::text as sown_on, sum(p.trays - coalesce(h.t, 0) - coalesce(x.t, 0))::int as trays
          from plantings p
@@ -448,6 +449,7 @@ export async function forecast(db, userId, from, to, { forBreak = null, includeU
   // Check the cut the delivery would have needed before the empty farm moved it to an earlier day.
   const plannedCuts = unattended.length ? await loadMoves(db, userId, 'harvest', { ignoreUnattended: true }) : cutMoves
   const groups = new Map()
+  const wanted = new Map()                       // crop -> everything it is needed for, by harvest day
   // Harvest days in a row (Wednesday, Thursday, Friday) are one run: a tray ready on the first of them is still good on the last, so
   // one batch covers every delivery cut in that run, sown for the first of those days that has an order.
   const runOf = (day) => { if (cut.length && cut.length < 7) while (cut.includes(isoDow(addDays(day, -1)))) day = addDays(day, -1); return day }
@@ -483,13 +485,16 @@ export async function forecast(db, userId, from, to, { forBreak = null, includeU
     const sowBy = sowMoves.get(usual) ?? usual
     const gk = `${cid}|${sowBy}`
     const firstCutOn = cutDayOf(n, cut, ahead, plannedCuts, now)
-    if (!groups.has(gk)) groups.set(gk, { firstCutOn, jobs: [], item: { crop_id: cid, crop_name: crops.get(cid).name, sow_by: sowBy, plan_days: [], days_to_harvest: Math.round(days), grams_needed: 0, expected_grams: 0, deliveries: [] } })
+    if (!groups.has(gk)) groups.set(gk, { firstCutOn, jobs: [], wants: [], item: { crop_id: cid, crop_name: crops.get(cid).name, sow_by: sowBy, plan_days: [], days_to_harvest: Math.round(days), grams_needed: 0, expected_grams: 0, deliveries: [] } })
     const batch = groups.get(gk), g = batch.item
     if (firstCutOn < batch.firstCutOn) batch.firstCutOn = firstCutOn
     if (forBreak && !prediction && d > forBreak.last_day) batch.jobs.push({ customer_id, date: d, crop_name: g.crop_name })
     if (!g.plan_days.includes(usual)) g.plan_days.push(usual)
     g.grams_needed += grams
     if (prediction) g.expected_grams += grams
+    const withSpare = prediction ? grams * (1 + settings.forecast_margin / 100) : grams
+    wanted.set(cid, [...(wanted.get(cid) ?? []), { harvest_by: harvestBy, grams: withSpare }])
+    batch.wants.push({ harvest_by: harvestBy, grams: withSpare, mixed: n.mixed, shared: n.shared })
     g.deliveries.push({ date: d, harvest_by: harvestBy, grams,
       ...(prediction ? { prediction } : {}),
       ...(details && !prediction ? { customer_id, order_id: order_id ?? null } : {}) })
@@ -539,16 +544,38 @@ export async function forecast(db, userId, from, to, { forBreak = null, includeU
       if (take > 0) { cover.set(gk, cover.get(gk) + take); short.set(gk, short.get(gk) - take); left -= take }
     }
   }
+  const inTime = (g) => !weekly || g.sow_by >= now || g.changed
+    || g.deliveries.some((d) => d.harvest_by >= cutWindow(now, addDays(now, g.days_to_harvest), cut, cutMoves).opens_on)
+  // Once its sowing day has passed, a crop that is still short is not simply sown again: spare trays of a crop in the same mixes make it up first
+  // (swaps.js), and a sowing that could not be ready for any of its deliveries is not asked for. Your own number for a sowing always stands.
+  const late = [...groups.values()].filter(({ item: g }) => g.sow_by < now && !g.changed && g.trays_needed > cover.get(`${g.crop_id}|${g.sow_by}`))
+    .map((x) => ({ ...x, open: inTime(x.item) && daysBetween(x.item.sow_by, now) <= 3 }))           // open = it would still be asked for: those come first
+    .sort((a, b) => b.open - a.open || a.item.sow_by.localeCompare(b.item.sow_by) || a.item.crop_id - b.item.crop_id)
+  const swapped = new Map()
+  if (late.some(({ wants }) => wants.some((w) => w.mixed > 0))) {
+    const spareFor = spareTrays({ sowings: (await onTheShelf(db, userId)).sowings, wanted, crops, weekdays: cut.length > 0 })
+    for (const { item: g, wants, open } of late) {
+      const y = crops.get(g.crop_id).g_per_tray, have = cover.get(`${g.crop_id}|${g.sow_by}`)
+      const short = wants.reduce((a, w) => a + w.grams, 0) - have * y
+      if (!(short > 0)) continue
+      const found = spareFor(wants, have * y, short), still = traysFor(Math.max(0, found.short), y), saved = g.trays_needed - have - still
+      if (!(saved > 0) || (!open && still > 0)) continue               // just as many trays to sow, or a sowing long missed that this would not put right
+      found.keep()
+      swapped.set(g, { trays: saved, with: found.swaps.map((s) => ({ ...s, grams: Math.round(s.grams) })), or: found.or })
+    }
+  }
   const items = []
   for (const { item: g } of groups.values()) {
     const y = crops.get(g.crop_id).g_per_tray
     if (!y) { note(missing.yield, g.crop_id); items.push({ ...g, yield_g_per_tray: null, yield_estimated: false, already_sown: 0, trays_to_sow: null }); continue }
     const have = cover.get(`${g.crop_id}|${g.sow_by}`)
-    const remaining = Math.max(0, g.trays_needed - have)
+    const swap = swapped.get(g), short = Math.max(0, g.trays_needed - have - (swap?.trays ?? 0))
+    const remaining = inTime(g) ? short : 0
     const confirmed = Math.min(remaining, Math.max(0, g.confirmed_trays - have))
     const expectedToSow = Math.min(remaining - confirmed, Math.max(0, g.confirmed_trays + g.expected_trays - have - confirmed))
     const spare = g.expected_grams > 0 ? remaining - confirmed - expectedToSow : 0
     items.push({ ...g, yield_g_per_tray: y, yield_estimated: crops.get(g.crop_id).estimated, already_sown: have, trays_to_sow: remaining,
+      ...(swap ? { swap } : {}), ...(short > remaining ? { too_late_trays: short } : {}),
       confirmed_to_sow: remaining - expectedToSow - spare, expected_to_sow: expectedToSow, spare_to_sow: spare })
   }
   items.sort((a, b) => a.sow_by.localeCompare(b.sow_by) || a.crop_name.localeCompare(b.crop_name))
@@ -558,11 +585,13 @@ export async function forecast(db, userId, from, to, { forBreak = null, includeU
     const { rows: [{ n }] } = await db.query(`select count(*)::int as n from customer_rota where user_id = $1 and cycle <> 'every'`, [userId])
     missing.rota_anchor = n > 0
   }
+  // an order the spare trays make up is not one that nothing sown can cover
+  const madeUp = (u) => items.some((i) => i.swap && !i.trays_to_sow && !i.too_late_trays && i.crop_id === u.crop_id && i.deliveries.some((d) => d.harvest_by === u.cut_on))
   return {
     from, to, items, cannot_grow, missing, complete: Object.values(missing).every((v) => (Array.isArray(v) ? v.length === 0 : !v)),
     ...(forBreak ? { affectedDeliveries } : {}),
     ...(details && expected ? { prediction_status: { state: expected.state, last_updated: expected.last_updated } } : {}),
-    uncovered: includeUncovered && from <= now && now <= to ? await uncovered(db, userId, now, breaks) : [],
+    uncovered: includeUncovered && from <= now && now <= to ? (await uncovered(db, userId, now, breaks)).filter((u) => !madeUp(u)) : [],
   }
 }
 

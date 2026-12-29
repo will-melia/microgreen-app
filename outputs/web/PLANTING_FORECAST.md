@@ -14,6 +14,15 @@ The rota determines standing dates. For other buyers, three visits in six weeks 
 
 Orders and the planting forecast show a projected value using bookings, priced standing deliveries, rota estimates and visible predictions at the applicable prices. Projected sales never enter billing. The reference average divides total revenue by the number of recorded weeks in the six-week window. The range check needs at least three recorded weeks and excludes partial or unpriced comparisons. A warning asks for review, and never resizes orders. The review checks expected visits on their own cycle. Without a cycle it also flags uncovered customers who bought in at least 80% of recorded weeks.
 
+## Late top-ups
+
+Once a crop's sowing day has passed and it is still short, the plan does not simply ask for more trays (`forecast()` in `server/reports.js`):
+
+- **Spare trays first** (`server/swaps.js`). Spare trays of a crop in the same products or mixes make up the shortage when they are ready on the days that run short. At most a third of the short crop's part in those mixes is swapped, a crop sold on its own is never replaced, and each spare gram is used once. Sowings that would still be asked for come first; one missed longer ago is only covered when the spare covers all of it. The item then carries `swap: { trays, with: [{ crop_id, crop_name, grams }], or: [other crops that could do it alone] }`. To sow lists it under **Covered by spare trays**, with **Sow anyway** while there is time.
+- **Only if it can be ready.** On a farm with harvest days, a sowing made today that could not be cut for any of its deliveries is not asked for (`too_late_trays`). Booked orders it leaves short are still listed as not covered.
+
+A tray number the farm has set itself is never changed by either rule.
+
 ## Evaluation
 
 To sow saves a snapshot for the current sowing day. **All sown** freezes it when the sowing is recorded. **Forecast check** compares snapshots with recorded orders and shop sales after the delivery window has settled. Modelled leftover trays are shown separately from trays actually logged as discarded. Margin suggestions require eight weeks with usable observations and report how much observed irregular demand could have been covered under the chosen margin. History imported before forecasts were recorded does not reliably show what was known on a sowing date.
