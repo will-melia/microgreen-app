@@ -1,7 +1,7 @@
 // When a sowing day has passed and that crop is still short, spare trays of another crop can make it up, instead of a late extra sowing.
 // Only where a customer would get the same greens anyway: both crops are in the same product or mix, and no more than SWAP_SHARE of the crop's
 // part in those mixes is swapped. A crop sold on its own is never replaced. Spare = trays on the shelf, ready on the days that are short, that no
-// order, standing order or expected order for their own crop needs.
+// order, standing order or expected order for their own crop needs. The safety extra on expected orders is left out on both sides.
 import { EARLY_DAYS } from './harvestplan.js'
 import { addDays } from './dates.js'
 

@@ -492,9 +492,8 @@ export async function forecast(db, userId, from, to, { forBreak = null, includeU
     if (!g.plan_days.includes(usual)) g.plan_days.push(usual)
     g.grams_needed += grams
     if (prediction) g.expected_grams += grams
-    const withSpare = prediction ? grams * (1 + settings.forecast_margin / 100) : grams
-    wanted.set(cid, [...(wanted.get(cid) ?? []), { harvest_by: harvestBy, grams: withSpare }])
-    batch.wants.push({ harvest_by: harvestBy, grams: withSpare, mixed: n.mixed, shared: n.shared })
+    wanted.set(cid, [...(wanted.get(cid) ?? []), { harvest_by: harvestBy, grams }])
+    batch.wants.push({ harvest_by: harvestBy, grams, mixed: n.mixed, shared: n.shared })
     g.deliveries.push({ date: d, harvest_by: harvestBy, grams,
       ...(prediction ? { prediction } : {}),
       ...(details && !prediction ? { customer_id, order_id: order_id ?? null } : {}) })
@@ -547,7 +546,7 @@ export async function forecast(db, userId, from, to, { forBreak = null, includeU
   const inTime = (g) => !weekly || g.sow_by >= now || g.changed
     || g.deliveries.some((d) => d.harvest_by >= cutWindow(now, addDays(now, g.days_to_harvest), cut, cutMoves).opens_on)
   // Once its sowing day has passed, a crop that is still short is not simply sown again: spare trays of a crop in the same mixes make it up first
-  // (swaps.js), and a sowing that could not be ready for any of its deliveries is not asked for. Your own number for a sowing always stands.
+  // (swaps.js; only for the orders themselves, booked or expected: the safety extra is not worth a swap), and a sowing that could not be ready for any of its deliveries is not asked for. Your own number for a sowing always stands.
   const late = [...groups.values()].filter(({ item: g }) => g.sow_by < now && !g.changed && g.trays_needed > cover.get(`${g.crop_id}|${g.sow_by}`))
     .map((x) => ({ ...x, open: inTime(x.item) && daysBetween(x.item.sow_by, now) <= 3 }))           // open = it would still be asked for: those come first
     .sort((a, b) => b.open - a.open || a.item.sow_by.localeCompare(b.item.sow_by) || a.item.crop_id - b.item.crop_id)
